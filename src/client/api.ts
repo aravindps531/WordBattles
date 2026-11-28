@@ -98,7 +98,11 @@ export interface MeResponse {
   family: { id: string; name: string }[];
   games: AnySummary[];
   familyGames?: WatchSummary[];
+  room: { id: string; name: string; isOwner: boolean };
+  rooms: { id: string; name: string; isOwner: boolean; turns: number }[];
 }
+
+export interface RoomMember { id: string; name: string; isOwner: boolean; link: string | null }
 
 export type ChessAction =
   | "move" | "cpu-move" | "resign" | "offer-draw" | "accept-draw" | "decline-draw"
@@ -109,6 +113,8 @@ export class ApiError extends Error {
 }
 
 export class Api {
+  /** The room the person is currently looking at; new games are created in it. */
+  room: string | null = null;
   constructor(private token: string) {}
 
   private async req<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -130,14 +136,28 @@ export class Api {
     return data as T;
   }
 
-  me() { return this.req<MeResponse>("/api/me"); }
+  me(room?: string | null) {
+    return this.req<MeResponse>(`/api/me${room ? `?room=${encodeURIComponent(room)}` : ""}`);
+  }
+  manageRoom(roomId: string) {
+    return this.req<{ room: { id: string; name: string }; members: RoomMember[] }>(`/api/rooms/${roomId}/manage`);
+  }
+  addRoomMember(roomId: string, name: string) {
+    return this.req<{ player: { id: string; name: string; link: string } }>(`/api/rooms/${roomId}/members`, { method: "POST", body: JSON.stringify({ name }) });
+  }
+  removeRoomMember(roomId: string, playerId: string) {
+    return this.req<{ ok: true }>(`/api/rooms/${roomId}/members/${playerId}`, { method: "DELETE" });
+  }
+  renameRoom(roomId: string, name: string) {
+    return this.req<{ ok: true }>(`/api/rooms/${roomId}`, { method: "POST", body: JSON.stringify({ name }) });
+  }
   game(id: string, since?: number) {
     return this.req<GameView | { unchanged: true; version: number }>(
       `/api/games/${id}${since !== undefined ? `?since=${since}` : ""}`,
     );
   }
   createGame(playerIds: string[], variant: "standard" | "mega" = "standard", liveTries = true) {
-    return this.req<{ id: string }>("/api/games", { method: "POST", body: JSON.stringify({ playerIds, variant, liveTries }) });
+    return this.req<{ id: string }>("/api/games", { method: "POST", body: JSON.stringify({ playerIds, variant, liveTries, roomId: this.room }) });
   }
   setLiveTries(gameId: string, on: boolean) {
     return this.req<GameView>(`/api/games/${gameId}/live-tries`, { method: "POST", body: JSON.stringify({ on }) });
@@ -149,7 +169,7 @@ export class Api {
     });
   }
   createChess(opts: { opponentId?: string; cpuLevel?: number; color: "w" | "b" | "random" }) {
-    return this.req<{ id: string }>("/api/chess", { method: "POST", body: JSON.stringify(opts) });
+    return this.req<{ id: string }>("/api/chess", { method: "POST", body: JSON.stringify({ ...opts, roomId: this.room }) });
   }
   chess(id: string, since?: number) {
     return this.req<ChessView | { unchanged: true; version: number }>(
@@ -162,7 +182,7 @@ export class Api {
     });
   }
   createGo(opts: { opponentId: string; size: number; handicap: number; color: "b" | "w" | "random" }) {
-    return this.req<{ id: string }>("/api/go", { method: "POST", body: JSON.stringify(opts) });
+    return this.req<{ id: string }>("/api/go", { method: "POST", body: JSON.stringify({ ...opts, roomId: this.room }) });
   }
   go(id: string, since?: number) {
     return this.req<GoView | { unchanged: true; version: number }>(`/api/go/${id}${since !== undefined ? `?since=${since}` : ""}`);
@@ -171,7 +191,7 @@ export class Api {
     return this.req<GoView>(`/api/go/${id}/action`, { method: "POST", body: JSON.stringify({ version, action, point }) });
   }
   createSea(opts: { opponentId?: string; cpu?: SeaCpu; size: number }) {
-    return this.req<{ id: string }>("/api/sea", { method: "POST", body: JSON.stringify(opts) });
+    return this.req<{ id: string }>("/api/sea", { method: "POST", body: JSON.stringify({ ...opts, roomId: this.room }) });
   }
   sea(id: string, since?: number) {
     return this.req<SeaView | { unchanged: true; version: number }>(`/api/sea/${id}${since !== undefined ? `?since=${since}` : ""}`);

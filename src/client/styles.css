@@ -505,3 +505,25 @@ input {
 .try-chip.ghost-0 { background: #2f5d8a; } .try-chip.ghost-1 { background: #8a2f6d; }
 .try-chip.ghost-2 { background: #2f7a3b; } .try-chip.ghost-3 { background: #8a5a10; }
 .link-btn.small { font-size: 0.85rem; }
+
+/* ---------- rooms */
+.room-switch { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
+.room-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 99px;
+  border: 1px solid var(--line); background: var(--surface); font-weight: 700; cursor: pointer;
+}
+.room-chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.room-chip .badge { margin-left: 0; }
+.manage-btn { margin: 0 0 12px; }
+.modal.manage { max-height: 88dvh; overflow-y: auto; width: min(100%, 480px); }
+.modal.manage h4 { margin: 6px 0 0; }
+.member-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+.member-list li { display: flex; align-items: center; gap: 12px; min-height: 40px; border-bottom: 1px solid var(--line); }
+.member-name { flex: 1; font-weight: 600; }
+.link-btn.danger { color: var(--bad); }
+.added { margin: 0; display: grid; gap: 8px; }
+.chips-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.member-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); font-weight: 600; font-size: 0.92rem; }
+.member-chip .x { border: 0; background: none; font-size: 1.1rem; line-height: 1; cursor: pointer; color: var(--bad); padding: 0 2px; }
+select { font: inherit; min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); }
+.added-text { margin: 0; }

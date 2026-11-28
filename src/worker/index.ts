@@ -83,13 +83,100 @@ function requireAdmin(req: Request, env: Env) {
   if (req.headers.get("x-admin-key") !== env.ADMIN_KEY) throw new HttpError(403, "Wrong admin key.");
 }
 
-interface GameRow { id: string; state: string; version: number; status: string; updated_at: number; kind?: string }
+interface GameRow { id: string; state: string; version: number; status: string; updated_at: number; kind?: string; room_id?: string }
 
 async function loadGame(env: Env, id: string): Promise<GameRow> {
-  const row = await env.DB.prepare("SELECT id, state, version, status, updated_at FROM games WHERE id = ?")
+  const row = await env.DB.prepare("SELECT id, state, version, status, updated_at, kind, room_id FROM games WHERE id = ?")
     .bind(id).first<GameRow>();
   if (!row) throw new HttpError(404, "Game not found.");
   return row;
+}
+
+// ------------------------------------------------------------------ rooms
+
+async function isRoomMember(env: Env, roomId: string, playerId: string): Promise<boolean> {
+  return !!(await env.DB.prepare("SELECT 1 AS ok FROM room_members WHERE room_id = ? AND player_id = ?")
+    .bind(roomId, playerId).first());
+}
+
+async function requireRoomMember(env: Env, roomId: string | undefined, playerId: string): Promise<string> {
+  const id = String(roomId ?? "");
+  if (!id || !(await isRoomMember(env, id, playerId))) throw new HttpError(403, "You are not in that room.");
+  return id;
+}
+
+/** Everyone in a new game must belong to the room it's created in. */
+async function requireAllInRoom(env: Env, roomId: string, ids: string[]) {
+  const marks = ids.map(() => "?").join(",");
+  const r = await env.DB.prepare(`SELECT COUNT(*) AS n FROM room_members WHERE room_id = ? AND player_id IN (${marks})`)
+    .bind(roomId, ...ids).first<{ n: number }>();
+  if ((r?.n ?? 0) !== ids.length) throw new HttpError(400, "Everyone in the game must be in this room.");
+}
+
+/** Players in a game can always see it; otherwise you must be a member of its room. */
+async function requireCanView(env: Env, me: Player, row: GameRow) {
+  const inGame = await env.DB.prepare("SELECT 1 AS ok FROM game_players WHERE game_id = ? AND player_id = ?")
+    .bind(row.id, me.id).first();
+  if (inGame) return;
+  if (!(await isRoomMember(env, row.room_id ?? "family", me.id))) throw new HttpError(404, "Game not found.");
+}
+
+async function nameTakenInRoom(env: Env, roomId: string, name: string): Promise<boolean> {
+  return !!(await env.DB.prepare(
+    `SELECT 1 AS ok FROM players p JOIN room_members m ON m.player_id = p.id
+      WHERE m.room_id = ? AND lower(p.name) = lower(?)`,
+  ).bind(roomId, name).first());
+}
+
+function cleanName(name: unknown): string {
+  const n = String(name ?? "").trim().replace(/\s+/g, " ").slice(0, 30);
+  if (!n) throw new HttpError(400, "Name is required.");
+  return n;
+}
+
+async function addNewPlayerToRoom(env: Env, roomId: string, name: string, origin: string) {
+  if (await nameTakenInRoom(env, roomId, name)) throw new HttpError(409, `There's already a ${name} in this room.`);
+  const p = { id: randomId(), name, token: randomId(24) };
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO players (id, name, token, created_at) VALUES (?, ?, ?, ?)").bind(p.id, p.name, p.token, now),
+    env.DB.prepare("INSERT INTO room_members (room_id, player_id, joined_at) VALUES (?, ?, ?)").bind(roomId, p.id, now),
+  ]);
+  return { id: p.id, name: p.name, link: `${origin}/p/${p.token}` };
+}
+
+/**
+ * Removes someone from a room: they leave (resign) their active games there.
+ * If they're no longer in any room, their link stops working.
+ */
+async function removeFromRoom(env: Env, roomId: string, playerId: string) {
+  const { results } = await env.DB.prepare(
+    `SELECT g.id, g.state, g.version, g.status, g.updated_at, g.kind, g.room_id FROM games g
+       JOIN game_players gp ON gp.game_id = g.id
+      WHERE g.room_id = ? AND gp.player_id = ? AND g.status = 'active'`,
+  ).bind(roomId, playerId).all<GameRow>();
+  const now = Date.now();
+  for (const row of results) {
+    const st = JSON.parse(row.state) as { kind?: string };
+    try {
+      if (st.kind === "chess") { const g = st as ChessState; const c = colorOf(g, playerId); if (c) resign(g, c); }
+      else if (st.kind === "go") { const g = st as Go.GoState; const c = Go.colorOf(g, playerId); if (c) Go.resign(g, c); }
+      else if (st.kind === "sea") { const g = st as Sea.SeaState; const s = Sea.seatOf(g, playerId); if (s !== null) Sea.resign(g, s); }
+      else { const g = st as GameState; const seat = g.seats.indexOf(playerId); if (seat >= 0 && !g.resigned[seat]) applyResign(g, seat); }
+    } catch { /* already over */ }
+    const done = st.kind === "go" ? (st as Go.GoState).phase === "finished" : st.kind === "sea" ? (st as Sea.SeaState).phase === "finished"
+      : (st as { status?: string }).status === "finished";
+    await env.DB.prepare("UPDATE games SET state = ?, version = version + 1, status = ?, updated_at = ? WHERE id = ?")
+      .bind(JSON.stringify(st), done ? "finished" : "active", now, row.id).run();
+  }
+  await env.DB.prepare("DELETE FROM room_members WHERE room_id = ? AND player_id = ?").bind(roomId, playerId).run();
+  const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM room_members WHERE player_id = ?").bind(playerId).first<{ n: number }>();
+  if (!left?.n) {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE players SET token = ? WHERE id = ?").bind(`removed-${randomId(24)}`, playerId),
+      env.DB.prepare("DELETE FROM push_subscriptions WHERE player_id = ?").bind(playerId),
+    ]);
+  }
 }
 
 function vapid(env: Env, origin: string): VapidKeys | null {
@@ -100,10 +187,21 @@ function vapid(env: Env, origin: string): VapidKeys | null {
 async function notify(
   env: Env, origin: string, playerIds: string[],
   build: (p: Player) => { title: string; body: string; url: string; tag: string },
+  roomId?: string,
 ) {
   const keys = vapid(env, origin);
   if (!keys || playerIds.length === 0) return;
   const marks = playerIds.map(() => "?").join(",");
+  // People in more than one room see which room a notification is about.
+  let label: (id: string) => string = () => "";
+  if (roomId) {
+    const room = await env.DB.prepare("SELECT name FROM rooms WHERE id = ?").bind(roomId).first<{ name: string }>();
+    const { results: counts } = await env.DB.prepare(
+      `SELECT player_id, COUNT(*) AS n FROM room_members WHERE player_id IN (${marks}) GROUP BY player_id`,
+    ).bind(...playerIds).all<{ player_id: string; n: number }>();
+    const multi = new Set(counts.filter((c) => c.n > 1).map((c) => c.player_id));
+    if (room) label = (id) => (multi.has(id) ? ` (${room.name})` : "");
+  }
   const { results } = await env.DB.prepare(
     `SELECT s.endpoint, s.p256dh, s.auth, p.id, p.name, p.token
        FROM push_subscriptions s JOIN players p ON p.id = s.player_id
@@ -111,7 +209,8 @@ async function notify(
   ).bind(...playerIds).all<{ endpoint: string; p256dh: string; auth: string } & Player>();
   await Promise.all(results.map(async (r) => {
     try {
-      const res = await sendPush(r, build(r), keys);
+      const msg = build(r);
+      const res = await sendPush(r, { ...msg, title: msg.title + label(r.id) }, keys);
       if (res.gone) await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(r.endpoint).run();
     } catch (e) {
       console.error("push failed", e);
@@ -319,21 +418,87 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   if (path === "/api/admin/players") {
     requireAdmin(req, env);
     if (method === "GET") {
-      const { results } = await env.DB.prepare("SELECT id, name, token FROM players ORDER BY created_at").all<Player>();
-      return json({ players: results.map((p) => ({ ...p, link: `${origin}/p/${p.token}` })) });
+      const { results } = await env.DB.prepare(
+        "SELECT id, name, token FROM players WHERE token NOT LIKE 'removed-%' ORDER BY created_at",
+      ).all<Player>();
+      const { results: mem } = await env.DB.prepare("SELECT room_id, player_id FROM room_members").all<{ room_id: string; player_id: string }>();
+      return json({
+        players: results.map((p) => ({
+          ...p, link: `${origin}/p/${p.token}`,
+          rooms: mem.filter((m) => m.player_id === p.id).map((m) => m.room_id),
+        })),
+      });
     }
     if (method === "POST") {
-      const { name } = await body<{ name?: string }>(req);
-      const clean = String(name ?? "").trim().slice(0, 30);
-      if (!clean) throw new HttpError(400, "Name is required.");
-      const p = { id: randomId(), name: clean, token: randomId(24) };
-      try {
-        await env.DB.prepare("INSERT INTO players (id, name, token, created_at) VALUES (?, ?, ?, ?)")
-          .bind(p.id, p.name, p.token, Date.now()).run();
-      } catch {
-        throw new HttpError(409, "A player with that name already exists.");
+      const { name, roomId } = await body<{ name?: string; roomId?: string }>(req);
+      const room = await env.DB.prepare("SELECT id FROM rooms WHERE id = ?").bind(roomId || "family").first<{ id: string }>();
+      if (!room) throw new HttpError(400, "Unknown room.");
+      const player = await addNewPlayerToRoom(env, room.id, cleanName(name), origin);
+      return json({ player }, 201);
+    }
+  }
+
+  if (path === "/api/admin/rooms") {
+    requireAdmin(req, env);
+    if (method === "GET") {
+      const { results: rooms } = await env.DB.prepare(
+        "SELECT r.id, r.name, r.owner_id, r.created_at FROM rooms r ORDER BY r.created_at",
+      ).all<{ id: string; name: string; owner_id: string | null; created_at: number }>();
+      const { results: mem } = await env.DB.prepare(
+        "SELECT m.room_id, p.id, p.name FROM room_members m JOIN players p ON p.id = m.player_id ORDER BY p.name",
+      ).all<{ room_id: string; id: string; name: string }>();
+      const { results: counts } = await env.DB.prepare(
+        "SELECT room_id, SUM(status = 'active') AS active, COUNT(*) AS total FROM games GROUP BY room_id",
+      ).all<{ room_id: string; active: number; total: number }>();
+      return json({
+        rooms: rooms.map((r) => ({
+          id: r.id, name: r.name, ownerId: r.owner_id,
+          members: mem.filter((m) => m.room_id === r.id).map((m) => ({ id: m.id, name: m.name })),
+          activeGames: counts.find((c) => c.room_id === r.id)?.active ?? 0,
+        })),
+      });
+    }
+    if (method === "POST") {
+      const { name, ownerId } = await body<{ name?: string; ownerId?: string }>(req);
+      const owner = await env.DB.prepare("SELECT id FROM players WHERE id = ?").bind(ownerId ?? "").first<{ id: string }>();
+      if (!owner) throw new HttpError(400, "Choose an owner for the room.");
+      const id = randomId(8);
+      const now = Date.now();
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO rooms (id, name, owner_id, created_at) VALUES (?, ?, ?, ?)").bind(id, cleanName(name), owner.id, now),
+        env.DB.prepare("INSERT INTO room_members (room_id, player_id, joined_at) VALUES (?, ?, ?)").bind(id, owner.id, now),
+      ]);
+      return json({ id }, 201);
+    }
+  }
+  m = /^\/api\/admin\/rooms\/([\w-]+)$/.exec(path);
+  if (m && method === "POST") {
+    requireAdmin(req, env);
+    const { name, ownerId } = await body<{ name?: string; ownerId?: string }>(req);
+    if (name !== undefined) await env.DB.prepare("UPDATE rooms SET name = ? WHERE id = ?").bind(cleanName(name), m[1]).run();
+    if (ownerId) {
+      if (!(await isRoomMember(env, m[1], ownerId))) {
+        await env.DB.prepare("INSERT INTO room_members (room_id, player_id, joined_at) VALUES (?, ?, ?)").bind(m[1], ownerId, Date.now()).run();
       }
-      return json({ player: { ...p, link: `${origin}/p/${p.token}` } }, 201);
+      await env.DB.prepare("UPDATE rooms SET owner_id = ? WHERE id = ?").bind(ownerId, m[1]).run();
+    }
+    return json({ ok: true });
+  }
+  m = /^\/api\/admin\/rooms\/([\w-]+)\/members(?:\/([\w-]+))?$/.exec(path);
+  if (m) {
+    requireAdmin(req, env);
+    if (method === "POST" && !m[2]) {
+      const { playerId } = await body<{ playerId?: string }>(req);
+      const p = await env.DB.prepare("SELECT id, name FROM players WHERE id = ?").bind(playerId ?? "").first<{ id: string; name: string }>();
+      if (!p) throw new HttpError(400, "Unknown player.");
+      if (await isRoomMember(env, m[1], p.id)) return json({ ok: true });
+      if (await nameTakenInRoom(env, m[1], p.name)) throw new HttpError(409, `There's already a ${p.name} in this room.`);
+      await env.DB.prepare("INSERT INTO room_members (room_id, player_id, joined_at) VALUES (?, ?, ?)").bind(m[1], p.id, Date.now()).run();
+      return json({ ok: true });
+    }
+    if (method === "DELETE" && m[2]) {
+      await removeFromRoom(env, m[1], m[2]);
+      return json({ ok: true });
     }
   }
   m = /^\/api\/admin\/players\/([\w-]+)\/reset-link$/.exec(path);
@@ -350,14 +515,25 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   const me = await authPlayer(req, env);
 
   if (path === "/api/me" && method === "GET") {
-    const { results } = await env.DB.prepare(
-      `SELECT g.id, g.state, g.version, g.status, g.updated_at, g.kind
+    const { results: myRooms } = await env.DB.prepare(
+      `SELECT r.id, r.name, r.owner_id FROM rooms r JOIN room_members m ON m.room_id = r.id
+        WHERE m.player_id = ? ORDER BY r.created_at`,
+    ).bind(me.id).all<{ id: string; name: string; owner_id: string | null }>();
+    if (!myRooms.length) throw new HttpError(403, "You're not in any room yet.");
+    const wanted = url.searchParams.get("room");
+    const room = myRooms.find((r) => r.id === wanted) ?? myRooms[0];
+    const { results: allMine } = await env.DB.prepare(
+      `SELECT g.id, g.state, g.version, g.status, g.updated_at, g.kind, g.room_id
          FROM games g JOIN game_players gp ON gp.game_id = g.id
         WHERE gp.player_id = ?
-        ORDER BY g.updated_at DESC LIMIT 50`,
+        ORDER BY g.updated_at DESC LIMIT 100`,
     ).bind(me.id).all<GameRow>();
-    const others = await env.DB.prepare("SELECT id, name FROM players WHERE id != ? ORDER BY name")
-      .bind(me.id).all<{ id: string; name: string }>();
+    const summaries = allMine.map((r) => ({ row: r, s: summary(r, me.id) }));
+    const results = summaries.filter((x) => x.row.room_id === room.id).map((x) => x.row);
+    const others = await env.DB.prepare(
+      `SELECT p.id, p.name FROM players p JOIN room_members m ON m.player_id = p.id
+        WHERE m.room_id = ? AND p.id != ? ORDER BY p.name`,
+    ).bind(room.id, me.id).all<{ id: string; name: string }>();
     const unread = await env.DB.prepare(
       `SELECT m.game_id AS game_id, COUNT(*) AS n
          FROM chat_messages m
@@ -371,11 +547,17 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
     const familyGames = await env.DB.prepare(
       `SELECT id, state, version, status, updated_at, kind FROM games
         WHERE id NOT IN (SELECT game_id FROM game_players WHERE player_id = ?)
+          AND room_id = ?
           AND (status = 'active' OR updated_at > ?)
         ORDER BY updated_at DESC LIMIT 30`,
-    ).bind(me.id, Date.now() - 14 * 86400000).all<GameRow>();
+    ).bind(me.id, room.id, Date.now() - 14 * 86400000).all<GameRow>();
     return json({
       me: { id: me.id, name: me.name },
+      room: { id: room.id, name: room.name, isOwner: room.owner_id === me.id },
+      rooms: myRooms.map((r) => ({
+        id: r.id, name: r.name, isOwner: r.owner_id === me.id,
+        turns: summaries.filter((x) => x.row.room_id === r.id && x.s.status === "active" && x.s.myTurn).length,
+      })),
       family: others.results,
       games: results.map((r) => ({ ...summary(r, me.id), unreadChat: unreadBy.get(r.id) ?? 0 })),
       familyGames: familyGames.results.map(watchSummary),
@@ -383,7 +565,8 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   }
 
   if (path === "/api/games" && method === "POST") {
-    const { playerIds, variant, liveTries } = await body<{ playerIds?: string[]; variant?: string; liveTries?: boolean }>(req);
+    const { playerIds, variant, liveTries, roomId: rid } = await body<{ playerIds?: string[]; variant?: string; liveTries?: boolean; roomId?: string }>(req);
+    const roomId = await requireRoomMember(env, rid, me.id);
     const v = variant === "mega" ? "mega" : "standard";
     const ids = [...new Set([me.id, ...(playerIds ?? [])])];
     if (ids.length < 2 || ids.length > 4) throw new HttpError(400, "Pick 1 to 3 other players.");
@@ -391,13 +574,14 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
     const { results: players } = await env.DB.prepare(`SELECT id, name FROM players WHERE id IN (${marks})`)
       .bind(...ids).all<{ id: string; name: string }>();
     if (players.length !== ids.length) throw new HttpError(400, "Unknown player.");
+    await requireAllInRoom(env, roomId, ids);
     const g = createGame(players, rng, v);
     if (liveTries === false) g.liveTries = false;
     const id = randomId(8);
     const now = Date.now();
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO games (id, state, version, status, created_by, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?, ?)")
-        .bind(id, JSON.stringify(g), g.status, me.id, now, now),
+      env.DB.prepare("INSERT INTO games (id, state, version, status, created_by, created_at, updated_at, room_id) VALUES (?, ?, 0, ?, ?, ?, ?, ?)")
+        .bind(id, JSON.stringify(g), g.status, me.id, now, now, roomId),
       ...g.seats.map((pid, seat) =>
         env.DB.prepare("INSERT INTO game_players (game_id, player_id, seat) VALUES (?, ?, ?)").bind(id, pid, seat)),
     ]);
@@ -408,13 +592,14 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
         : `${me.name} started a game. ${g.names[g.turn]} goes first.`,
       url: `/p/${p.token}/g/${id}`,
       tag: `game-${id}`,
-    })));
+    }), roomId));
     return json({ id }, 201);
   }
 
   m = /^\/api\/games\/([\w-]+)$/.exec(path);
   if (m && method === "GET") {
     const row = await loadGame(env, m[1]);
+    await requireCanView(env, me, row);
     const since = url.searchParams.get("since");
     if (since !== null && Number(since) === row.version) return json({ unchanged: true, version: row.version });
     const g = JSON.parse(row.state) as GameState;
@@ -468,7 +653,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
         body: `${text} ${winners} won!`,
         url: `/p/${p.token}/g/${row.id}`,
         tag: `game-${row.id}`,
-      })));
+      }), row.room_id));
     } else if (g.turn !== prevTurn && g.seats[g.turn] !== me.id) {
       const nextId = g.seats[g.turn];
       ctx.waitUntil(notify(env, origin, [nextId], (p) => ({
@@ -476,9 +661,45 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
         body: text,
         url: `/p/${p.token}/g/${row.id}`,
         tag: `game-${row.id}`,
-      })));
+      }), row.room_id));
     }
     return json(viewFor(g, me.id, row.id, row.version + 1));
+  }
+
+  m = /^\/api\/rooms\/([\w-]+)(\/manage|\/members(?:\/([\w-]+))?)?$/.exec(path);
+  if (m) {
+    const room = await env.DB.prepare("SELECT id, name, owner_id FROM rooms WHERE id = ?").bind(m[1]).first<{ id: string; name: string; owner_id: string | null }>();
+    if (!room || room.owner_id !== me.id) throw new HttpError(403, "Only the room's owner can manage it.");
+    if (m[2] === "/manage" && method === "GET") {
+      const { results } = await env.DB.prepare(
+        `SELECT p.id, p.name, p.token, (SELECT COUNT(*) FROM room_members x WHERE x.player_id = p.id) AS rooms
+           FROM players p JOIN room_members m ON m.player_id = p.id WHERE m.room_id = ? ORDER BY m.joined_at`,
+      ).bind(room.id).all<{ id: string; name: string; token: string; rooms: number }>();
+      return json({
+        room: { id: room.id, name: room.name },
+        members: results.map((p) => ({
+          id: p.id, name: p.name, isOwner: p.id === room.owner_id,
+          // An owner only gets links for people who belong solely to their room (a link opens all of someone's rooms).
+          link: p.id !== room.owner_id && p.rooms === 1 ? `${origin}/p/${p.token}` : null,
+        })),
+      });
+    }
+    if (m[2] === "/members" && method === "POST") {
+      const { name } = await body<{ name?: string }>(req);
+      return json({ player: await addNewPlayerToRoom(env, room.id, cleanName(name), origin) }, 201);
+    }
+    if (m[2]?.startsWith("/members/") && m[3] && method === "DELETE") {
+      if (m[3] === me.id) throw new HttpError(400, "You can't remove yourself from your own room.");
+      if (!(await isRoomMember(env, room.id, m[3]))) throw new HttpError(404, "Not a member of this room.");
+      await removeFromRoom(env, room.id, m[3]);
+      return json({ ok: true });
+    }
+    if (!m[2] && method === "POST") {
+      const { name } = await body<{ name?: string }>(req);
+      await env.DB.prepare("UPDATE rooms SET name = ? WHERE id = ?").bind(cleanName(name), room.id).run();
+      return json({ ok: true });
+    }
+    throw new HttpError(405, "Method not allowed.");
   }
 
   m = /^\/api\/games\/([\w-]+)\/live-tries$/.exec(path);
@@ -553,8 +774,9 @@ const DRAFT_TTL_MS = 3 * 60 * 1000;
 async function handleDrafts(req: Request, env: Env, me: Player, gameId: string, isSave: boolean): Promise<Response> {
   // GET /drafts: anyone in the family can see live tries (players and watchers), except their own.
   if (!isSave && req.method === "GET") {
-    const st = await env.DB.prepare("SELECT state FROM games WHERE id = ?").bind(gameId).first<{ state: string }>();
-    if (!st || (JSON.parse(st.state) as GameState).liveTries === false) return json({ drafts: [] });
+    const row = await loadGame(env, gameId);
+    await requireCanView(env, me, row);
+    if ((JSON.parse(row.state) as GameState).liveTries === false) return json({ drafts: [] });
     const { results } = await env.DB.prepare(
       `SELECT d.player_id, p.name, d.tiles, d.updated_at FROM drafts d JOIN players p ON p.id = d.player_id
         WHERE d.game_id = ? AND d.player_id != ? AND d.updated_at > ?`,
@@ -654,7 +876,7 @@ async function handleChat(
     const { results: others } = await env.DB.prepare(
       "SELECT player_id FROM game_players WHERE game_id = ? AND player_id != ?",
     ).bind(gameId, me.id).all<{ player_id: string }>();
-    const kind = await env.DB.prepare("SELECT kind FROM games WHERE id = ?").bind(gameId).first<{ kind: string }>();
+    const kind = await env.DB.prepare("SELECT kind, room_id FROM games WHERE id = ?").bind(gameId).first<{ kind: string; room_id: string }>();
     const seg = kind?.kind === "chess" ? "c" : kind?.kind === "go" ? "go" : kind?.kind === "sea" ? "sea" : "g";
     const label = kind?.kind === "chess" ? "Chess" : kind?.kind === "go" ? "Go" : kind?.kind === "sea" ? "Sea Battle" : "Word Battles";
     const preview = clean.length > 140 ? `${clean.slice(0, 137)}...` : clean;
@@ -663,7 +885,7 @@ async function handleChat(
       body: preview,
       url: `/p/${p.token}/${seg}/${gameId}?chat=1`,
       tag: `chat-${gameId}`,
-    })));
+    }), kind?.room_id));
     return json({ message: { id, playerId: me.id, name: me.name, body: clean, at: now } }, 201);
   }
 
@@ -684,7 +906,8 @@ async function handleChess(req: Request, env: Env, ctx: ExecutionContext, url: U
   const origin = url.origin;
 
   if (path === "/api/chess" && method === "POST") {
-    const input = await body<{ opponentId?: string; cpuLevel?: number; color?: "w" | "b" | "random" }>(req);
+    const input = await body<{ opponentId?: string; cpuLevel?: number; color?: "w" | "b" | "random"; roomId?: string }>(req);
+    const roomId = await requireRoomMember(env, input.roomId, me.id);
     const meSide: Side = { id: me.id, name: me.name };
     let opp: Side;
     if (input.cpuLevel !== undefined) {
@@ -696,6 +919,7 @@ async function handleChess(req: Request, env: Env, ctx: ExecutionContext, url: U
       const p = await env.DB.prepare("SELECT id, name FROM players WHERE id = ?").bind(input.opponentId)
         .first<{ id: string; name: string }>();
       if (!p) throw new HttpError(400, "Unknown player.");
+      await requireAllInRoom(env, roomId, [p.id]);
       opp = { id: p.id, name: p.name };
     }
     const myColor: Color = input.color === "w" || input.color === "b" ? input.color : rng(2) === 0 ? "w" : "b";
@@ -704,8 +928,8 @@ async function handleChess(req: Request, env: Env, ctx: ExecutionContext, url: U
     const now = Date.now();
     const humans = [g.white, g.black].map(sideId).filter((x): x is string => !!x);
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO games (id, state, version, status, created_by, created_at, updated_at, kind) VALUES (?, ?, 0, ?, ?, ?, ?, 'chess')")
-        .bind(id, JSON.stringify(g), g.status, me.id, now, now),
+      env.DB.prepare("INSERT INTO games (id, state, version, status, created_by, created_at, updated_at, kind, room_id) VALUES (?, ?, 0, ?, ?, ?, ?, 'chess', ?)")
+        .bind(id, JSON.stringify(g), g.status, me.id, now, now, roomId),
       ...humans.map((pid, seat) =>
         env.DB.prepare("INSERT INTO game_players (game_id, player_id, seat) VALUES (?, ?, ?)").bind(id, pid, seat)),
     ]);
@@ -716,7 +940,7 @@ async function handleChess(req: Request, env: Env, ctx: ExecutionContext, url: U
         body: oppColor === "w" ? "You play White, so it's your move." : `You play Black. ${me.name} moves first.`,
         url: `/p/${p.token}/c/${id}`,
         tag: `chess-${id}`,
-      })));
+      }), roomId));
     }
     return json({ id }, 201);
   }
@@ -724,6 +948,7 @@ async function handleChess(req: Request, env: Env, ctx: ExecutionContext, url: U
   let m = /^\/api\/chess\/([\w-]+)$/.exec(path);
   if (m && method === "GET") {
     const row = await loadGame(env, m[1]);
+    await requireCanView(env, me, row);
     const since = url.searchParams.get("since");
     if (since !== null && Number(since) === row.version) return json({ unchanged: true, version: row.version });
     const g = JSON.parse(row.state) as ChessState;
@@ -794,7 +1019,7 @@ async function handleChess(req: Request, env: Env, ctx: ExecutionContext, url: U
       if (g.status === "finished") note = { title: `Chess with ${me.name}: game over`, body: describeChessEnd(g) };
       if (note) {
         const n = note;
-        ctx.waitUntil(notify(env, origin, [oppId], (p) => ({ ...n, url: `/p/${p.token}/c/${row.id}`, tag: `chess-${row.id}` })));
+        ctx.waitUntil(notify(env, origin, [oppId], (p) => ({ ...n, url: `/p/${p.token}/c/${row.id}`, tag: `chess-${row.id}` }), row.room_id));
       }
     }
     return json(chessViewFor(g, me.id, row.id, row.version + 1));
@@ -811,11 +1036,13 @@ async function handleGo(req: Request, env: Env, ctx: ExecutionContext, url: URL,
   const origin = url.origin;
 
   if (path === "/api/go" && method === "POST") {
-    const input = await body<{ opponentId?: string; size?: number; handicap?: number; color?: "b" | "w" | "random" }>(req);
+    const input = await body<{ opponentId?: string; size?: number; handicap?: number; color?: "b" | "w" | "random"; roomId?: string }>(req);
+    const roomId = await requireRoomMember(env, input.roomId, me.id);
     if (!input.opponentId || input.opponentId === me.id) throw new HttpError(400, "Pick an opponent.");
     const opp = await env.DB.prepare("SELECT id, name FROM players WHERE id = ?").bind(input.opponentId)
       .first<{ id: string; name: string }>();
     if (!opp) throw new HttpError(400, "Unknown player.");
+    await requireAllInRoom(env, roomId, [opp.id]);
     const size = Number(input.size) as Go.GoSize;
     const handicap = Number(input.handicap ?? 0);
     // With a handicap, the person who set it up takes the colour they chose (Black receives the stones).
@@ -825,8 +1052,8 @@ async function handleGo(req: Request, env: Env, ctx: ExecutionContext, url: URL,
     const id = randomId(8);
     const now = Date.now();
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO games (id, state, version, status, created_by, created_at, updated_at, kind) VALUES (?, ?, 0, 'active', ?, ?, ?, 'go')")
-        .bind(id, JSON.stringify(g), me.id, now, now),
+      env.DB.prepare("INSERT INTO games (id, state, version, status, created_by, created_at, updated_at, kind, room_id) VALUES (?, ?, 0, 'active', ?, ?, ?, 'go', ?)")
+        .bind(id, JSON.stringify(g), me.id, now, now, roomId),
       env.DB.prepare("INSERT INTO game_players (game_id, player_id, seat) VALUES (?, ?, 0)").bind(id, g.black.id),
       env.DB.prepare("INSERT INTO game_players (game_id, player_id, seat) VALUES (?, ?, 1)").bind(id, g.white.id),
     ]);
@@ -837,13 +1064,14 @@ async function handleGo(req: Request, env: Env, ctx: ExecutionContext, url: URL,
       body: `${size}x${size}${handicap ? `, ${handicap} handicap stones` : ""}. You play ${oppColor === "b" ? "Black" : "White"}${first === oppColor ? ", and it's your move." : "."}`,
       url: `/p/${p.token}/go/${id}`,
       tag: `go-${id}`,
-    })));
+    }), roomId));
     return json({ id }, 201);
   }
 
   let m = /^\/api\/go\/([\w-]+)$/.exec(path);
   if (m && method === "GET") {
     const row = await loadGame(env, m[1]);
+    await requireCanView(env, me, row);
     const since = url.searchParams.get("since");
     if (since !== null && Number(since) === row.version) return json({ unchanged: true, version: row.version });
     const g = JSON.parse(row.state) as Go.GoState;
@@ -913,7 +1141,7 @@ async function handleGo(req: Request, env: Env, ctx: ExecutionContext, url: URL,
     if (g.phase === "finished") note = { title: `Go with ${me.name}: game over`, body: Go.describeGoEnd(g) };
     if (note) {
       const n = note;
-      ctx.waitUntil(notify(env, origin, [opp.id], (p) => ({ ...n, url: `/p/${p.token}/go/${row.id}`, tag: `go-${row.id}` })));
+      ctx.waitUntil(notify(env, origin, [opp.id], (p) => ({ ...n, url: `/p/${p.token}/go/${row.id}`, tag: `go-${row.id}` }), row.room_id));
     }
     return json(Go.goViewFor(g, me.id, row.id, row.version + 1));
   }
@@ -946,7 +1174,8 @@ async function handleSea(req: Request, env: Env, ctx: ExecutionContext, url: URL
   const origin = url.origin;
 
   if (path === "/api/sea" && method === "POST") {
-    const input = await body<{ opponentId?: string; cpu?: Sea.SeaCpu; size?: number }>(req);
+    const input = await body<{ opponentId?: string; cpu?: Sea.SeaCpu; size?: number; roomId?: string }>(req);
+    const roomId = await requireRoomMember(env, input.roomId, me.id);
     const size = Number(input.size) as Sea.SeaSize;
     let opp: Sea.SeaSide;
     if (input.cpu) {
@@ -957,6 +1186,7 @@ async function handleSea(req: Request, env: Env, ctx: ExecutionContext, url: URL
       const p = await env.DB.prepare("SELECT id, name FROM players WHERE id = ?").bind(input.opponentId)
         .first<{ id: string; name: string }>();
       if (!p) throw new HttpError(400, "Unknown player.");
+      await requireAllInRoom(env, roomId, [p.id]);
       opp = { id: p.id, name: p.name };
     }
     const g = Sea.createSeaGame({ id: me.id, name: me.name }, opp, size, rng);
@@ -964,8 +1194,8 @@ async function handleSea(req: Request, env: Env, ctx: ExecutionContext, url: URL
     const now = Date.now();
     const humans = g.players.map(Sea.sideId).filter((x): x is string => !!x);
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO games (id, state, version, status, created_by, created_at, updated_at, kind) VALUES (?, ?, 0, 'active', ?, ?, ?, 'sea')")
-        .bind(id, JSON.stringify(g), me.id, now, now),
+      env.DB.prepare("INSERT INTO games (id, state, version, status, created_by, created_at, updated_at, kind, room_id) VALUES (?, ?, 0, 'active', ?, ?, ?, 'sea', ?)")
+        .bind(id, JSON.stringify(g), me.id, now, now, roomId),
       ...humans.map((pid, seat) => env.DB.prepare("INSERT INTO game_players (game_id, player_id, seat) VALUES (?, ?, ?)").bind(id, pid, seat)),
     ]);
     if (!Sea.isCpu(opp)) {
@@ -974,7 +1204,7 @@ async function handleSea(req: Request, env: Env, ctx: ExecutionContext, url: URL
         body: `${size}x${size} board. Place your ships to begin.`,
         url: `/p/${p.token}/sea/${id}`,
         tag: `sea-${id}`,
-      })));
+      }), roomId));
     }
     return json({ id }, 201);
   }
@@ -982,6 +1212,7 @@ async function handleSea(req: Request, env: Env, ctx: ExecutionContext, url: URL
   let m = /^\/api\/sea\/([\w-]+)$/.exec(path);
   if (m && method === "GET") {
     const row = await loadGame(env, m[1]);
+    await requireCanView(env, me, row);
     const since = url.searchParams.get("since");
     if (since !== null && Number(since) === row.version) return json({ unchanged: true, version: row.version });
     const g = JSON.parse(row.state) as Sea.SeaState;
@@ -1039,7 +1270,7 @@ async function handleSea(req: Request, env: Env, ctx: ExecutionContext, url: URL
     const oppId = Sea.sideId(oppSide);
     if (note && oppId) {
       const n = note;
-      ctx.waitUntil(notify(env, origin, [oppId], (p) => ({ ...n, url: `/p/${p.token}/sea/${row.id}`, tag: `sea-${row.id}` })));
+      ctx.waitUntil(notify(env, origin, [oppId], (p) => ({ ...n, url: `/p/${p.token}/sea/${row.id}`, tag: `sea-${row.id}` }), row.room_id));
     }
     return json(Sea.seaViewFor(g, me.id, row.id, row.version + 1));
   }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { Api, type AnySummary, type ChessSummary, type GameSummary, type GoSummary, type MeResponse, type SeaSummary, type WatchSummary } from "./api";
+import { Api, type RoomMember, type AnySummary, type ChessSummary, type GameSummary, type GoSummary, type MeResponse, type SeaSummary, type WatchSummary } from "./api";
 import { enablePush, isIOS, isStandalone, pushState, syncSubscription, type PushState } from "./push";
 
 function relTime(ts: number): string {
@@ -11,13 +11,25 @@ function relTime(ts: number): string {
   return d === 1 ? "yesterday" : `${d} days ago`;
 }
 
+const ROOM_KEY = "swb-room";
+function savedRoom(): string | null {
+  try { return localStorage.getItem(ROOM_KEY); } catch { return null; }
+}
+
 export function HomePage({ api, token }: { api: Api; token: string }) {
   const [data, setData] = useState<MeResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [room, setRoom] = useState<string | null>(savedRoom);
+  const [managing, setManaging] = useState(false);
 
   const load = useCallback(() => {
-    api.me().then((d) => { setData(d); setError(null); }).catch((e) => setError(e.message));
-  }, [api]);
+    api.me(room).then((d) => {
+      setData(d);
+      setError(null);
+      api.room = d.room.id;
+      try { localStorage.setItem(ROOM_KEY, d.room.id); } catch { /* ignore */ }
+    }).catch((e) => setError(e.message));
+  }, [api, room]);
 
   useEffect(() => {
     load();
@@ -45,10 +57,29 @@ export function HomePage({ api, token }: { api: Api; token: string }) {
   const finished = data.games.filter((g) => g.status === "finished").slice(0, 10);
   const myTurnCount = active.filter((g) => g.myTurn).length;
 
+  const multiRoom = data.rooms.length > 1;
   return (
     <div class="page">
       <h1 class="title">Sarathys' Game Room</h1>
-      <p class="hello">Hello, <b>{data.me.name}</b>{myTurnCount ? `. It's your turn in ${myTurnCount} game${myTurnCount > 1 ? "s" : ""}.` : "."}</p>
+      {multiRoom && (
+        <div class="room-switch" role="tablist" aria-label="Rooms">
+          {data.rooms.map((r) => (
+            <button key={r.id} role="tab" aria-selected={r.id === data.room.id}
+              class={`room-chip ${r.id === data.room.id ? "on" : ""}`}
+              onClick={() => { if (r.id !== data.room.id) { setData(null); setRoom(r.id); } }}>
+              {r.name}{r.turns > 0 && <span class="badge">{r.turns}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      <p class="hello">
+        Hello, <b>{data.me.name}</b>{myTurnCount ? `. It's your turn in ${myTurnCount} game${myTurnCount > 1 ? "s" : ""}` : ""}
+        {multiRoom || data.room.name !== "Family" ? <> in <b>{data.room.name}</b></> : ""}.
+      </p>
+      {data.room.isOwner && (
+        <button class="btn manage-btn" onClick={() => setManaging(true)}>Manage {data.room.name}</button>
+      )}
+      {managing && <ManageRoom api={api} roomId={data.room.id} ownerName={data.me.name} onClose={() => { setManaging(false); load(); }} />}
 
       <NotificationsCard api={api} />
 
@@ -58,7 +89,7 @@ export function HomePage({ api, token }: { api: Api; token: string }) {
 
       <NewGame api={api} token={token} family={data.family} />
 
-      {(data.familyGames?.length ?? 0) > 0 && <FamilyGames games={data.familyGames!} token={token} />}
+      {(data.familyGames?.length ?? 0) > 0 && <FamilyGames games={data.familyGames!} token={token} roomName={data.room.name} />}
 
       {finished.length > 0 && <Section title="Finished" games={finished} token={token} meId={data.me.id} />}
 
@@ -131,7 +162,7 @@ function NewGame({ api, token, family }: { api: Api; token: string; family: { id
       </div>
 
       {kind === "words" ? (
-        family.length === 0 ? <p class="muted">No other players yet. Add them on the admin page.</p> : (
+        family.length === 0 ? <p class="muted">No one else is in this room yet.</p> : (
           <>
             <p class="muted small">Board</p>
             <div class="pick">
@@ -203,7 +234,7 @@ function NewGame({ api, token, family }: { api: Api; token: string; family: { id
           </button>
         </>
       ) : kind === "go" ? (
-        family.length === 0 ? <p class="muted">No other players yet. Add them on the admin page.</p> : (
+        family.length === 0 ? <p class="muted">No one else is in this room yet.</p> : (
           <>
             <p class="muted small">Play against</p>
             <div class="pick">
@@ -301,12 +332,12 @@ function Section({ title, games, token, meId }: { title: string; games: AnySumma
 const KIND_LABEL = { words: "Word Battle", chess: "Chess", go: "Go", sea: "Sea Battle" } as const;
 const KIND_PATH = { words: "g", chess: "c", go: "go", sea: "sea" } as const;
 
-function FamilyGames({ games, token }: { games: WatchSummary[]; token: string }) {
+function FamilyGames({ games, token, roomName }: { games: WatchSummary[]; token: string; roomName: string }) {
   const active = games.filter((g) => g.status === "active");
   const finished = games.filter((g) => g.status === "finished");
   return (
     <details class="family-section" open>
-      <summary><h2 class="section-title">Family games to watch ({games.length}) &#9662;</h2></summary>
+      <summary><h2 class="section-title">{roomName === "Family" ? "Family games" : `Games in ${roomName}`} to watch ({games.length}) &#9662;</h2></summary>
       <ul class="games">
         {[...active, ...finished].map((g) => (
           <li key={g.id}>
@@ -489,5 +520,88 @@ function NotificationsCard({ api }: { api: Api }) {
         </>
       )}
     </section>
+  );
+}
+
+function ManageRoom({ api, roomId, ownerName, onClose }: { api: Api; roomId: string; ownerName: string; onClose: () => void }) {
+  const [room, setRoom] = useState<{ id: string; name: string } | null>(null);
+  const [members, setMembers] = useState<RoomMember[]>([]);
+  const [name, setName] = useState("");
+  const [roomName, setRoomName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [added, setAdded] = useState<{ name: string; link: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    api.manageRoom(roomId).then((r) => { setRoom(r.room); setRoomName(r.room.name); setMembers(r.members); })
+      .catch((e) => setError((e as Error).message));
+  }, [api, roomId]);
+  useEffect(load, [load]);
+
+  const invite = (who: string, link: string) =>
+    `Hi ${who}! ${ownerName} has invited you to play word games and more in "${room?.name}".\n\nYour personal link:\n${link}\n\nOpen it, then add it to your home screen. Please don't share this link.`;
+
+  const add = async (e: Event) => {
+    e.preventDefault();
+    setBusy(true); setError(null);
+    try {
+      const r = await api.addRoomMember(roomId, name);
+      setAdded({ name: r.player.name, link: r.player.link });
+      setName("");
+      load();
+    } catch (err) { setError((err as Error).message); }
+    setBusy(false);
+  };
+  const remove = async (m: RoomMember) => {
+    if (!confirm(`Remove ${m.name} from ${room?.name}? They'll leave any games they're playing here.`)) return;
+    try { await api.removeRoomMember(roomId, m.id); load(); } catch (err) { setError((err as Error).message); }
+  };
+  const rename = async () => {
+    try { await api.renameRoom(roomId, roomName); load(); } catch (err) { setError((err as Error).message); }
+  };
+
+  return (
+    <div class="modal-back" onClick={onClose}>
+      <div class="modal manage" role="dialog" aria-label="Manage room" onClick={(e) => e.stopPropagation()}>
+        <h3>Manage {room?.name ?? "room"}</h3>
+        {error && <p class="msg error">{error}</p>}
+
+        <form class="row" onSubmit={add}>
+          <input placeholder="Friend's name" value={name} maxLength={30} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+          <button class="btn primary" disabled={!name.trim() || busy}>Add</button>
+        </form>
+        {added && (
+          <div class="added card">
+            <p class="added-text"><b>{added.name}</b> was added. Send them their link:</p>
+            <div class="row">
+              <a class="btn primary" href={`https://wa.me/?text=${encodeURIComponent(invite(added.name, added.link))}`} target="_blank" rel="noreferrer">Send on WhatsApp</a>
+              <button class="btn" onClick={() => navigator.clipboard?.writeText(added.link)}>Copy link</button>
+            </div>
+          </div>
+        )}
+
+        <h4 class="muted small">People in this room ({members.length})</h4>
+        <ul class="member-list">
+          {members.map((m) => (
+            <li key={m.id}>
+              <span class="member-name">{m.name}{m.isOwner ? " (you, owner)" : ""}</span>
+              {m.link && (
+                <a class="link-btn small" href={`https://wa.me/?text=${encodeURIComponent(invite(m.name, m.link))}`} target="_blank" rel="noreferrer">Resend link</a>
+              )}
+              {!m.isOwner && <button class="link-btn small danger" onClick={() => remove(m)}>Remove</button>}
+            </li>
+          ))}
+        </ul>
+
+        <details>
+          <summary class="muted small">Rename room</summary>
+          <div class="row">
+            <input value={roomName} maxLength={30} onInput={(e) => setRoomName((e.target as HTMLInputElement).value)} />
+            <button class="btn" disabled={!roomName.trim() || roomName === room?.name} onClick={rename}>Save</button>
+          </div>
+        </details>
+        <button class="btn wide" onClick={onClose}>Done</button>
+      </div>
+    </div>
   );
 }

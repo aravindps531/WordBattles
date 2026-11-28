@@ -2,6 +2,14 @@
 
 Private family games built to be played a few moves a day across time zones: **Word Battles** (2 to 4 players), **Chess** (against family or the computer), **Go** and **Sea Battle**. Each game has a "How to play" guide that opens the first time (players can hide it; the ? button brings it back).
 
+## Rooms
+
+Players belong to one or more **rooms** (e.g. Family, Viji's Friends). Each room has its own players and games; nobody can see, watch or join games in a room they're not in. People in several rooms get a room switcher on their home screen, and notifications mention the room.
+
+- You (admin) create rooms and pick an owner on `/admin`.
+- The owner adds and removes friends from their home screen (**Manage room**) and sends each person their link on WhatsApp. Names only need to be unique within a room.
+- Removing someone makes them leave their games in that room; if they're in no other room, their link stops working.
+
 ## Watching
 
 Every family member can watch games they aren't playing in ("Family games to watch" on the home screen: active games plus those finished in the last 14 days). Watchers get a read-only view: never anyone's tiles, never unsunk Sea Battle ships, and not the players' private chat. The server enforces this; watchers can't make moves.
