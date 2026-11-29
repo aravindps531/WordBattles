@@ -95,6 +95,8 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
   const applyView = useCallback((v: GameView) => {
     const changed = versionRef.current !== v.version;
     versionRef.current = v.version;
+    const t = (v as { roomTitle?: string }).roomTitle;
+    if (t) document.title = t;
     setView(v);
     if (changed) {
       const { items, pending: kept } = rebuildRack(v.myRack, pendingRef.current, v);

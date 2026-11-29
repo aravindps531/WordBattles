@@ -23,7 +23,8 @@ export interface Env {
 
 interface Player { id: string; name: string; token: string }
 
-const APP_NAME = "Sarathys' Game Room";
+const FAMILY_TITLE = "Sarathys' Game Room";
+const NEUTRAL_TITLE = "Game Room";
 const SHORT_NAME = "Game Room";
 const WORDS_PATH = "/words-v1.txt";
 
@@ -93,6 +94,32 @@ async function loadGame(env: Env, id: string): Promise<GameRow> {
 }
 
 // ------------------------------------------------------------------ rooms
+
+/** Family keeps the Sarathys name; every other room is named after its owner ("PViji's Game Room"). */
+function titleOf(roomId: string, ownerName: string | null | undefined): string {
+  if (roomId === "family") return FAMILY_TITLE;
+  return ownerName ? `${ownerName}'s Game Room` : NEUTRAL_TITLE;
+}
+
+async function roomTitle(env: Env, roomId: string | undefined): Promise<string> {
+  const r = await env.DB.prepare(
+    "SELECT r.id, p.name AS owner FROM rooms r LEFT JOIN players p ON p.id = r.owner_id WHERE r.id = ?",
+  ).bind(roomId ?? "family").first<{ id: string; owner: string | null }>();
+  return r ? titleOf(r.id, r.owner) : NEUTRAL_TITLE;
+}
+
+/** The title someone sees when they open their link: their Family room if they're in it, else their first room. */
+async function titleForToken(env: Env, token: string): Promise<string> {
+  const r = await env.DB.prepare(
+    `SELECT r.id, o.name AS owner FROM players p
+       JOIN room_members m ON m.player_id = p.id
+       JOIN rooms r ON r.id = m.room_id
+       LEFT JOIN players o ON o.id = r.owner_id
+      WHERE p.token = ?
+      ORDER BY (r.id = 'family') DESC, m.joined_at LIMIT 1`,
+  ).bind(token).first<{ id: string; owner: string | null }>();
+  return r ? titleOf(r.id, r.owner) : NEUTRAL_TITLE;
+}
 
 async function isRoomMember(env: Env, roomId: string, playerId: string): Promise<boolean> {
   return !!(await env.DB.prepare("SELECT 1 AS ok FROM room_members WHERE room_id = ? AND player_id = ?")
@@ -397,8 +424,9 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   }
   let m = /^\/api\/manifest\/([\w-]+)$/.exec(path);
   if (m && method === "GET") {
+    const title = await titleForToken(env, m[1]);
     return new Response(JSON.stringify({
-      name: APP_NAME,
+      name: title,
       short_name: SHORT_NAME,
       start_url: `/p/${m[1]}`,
       scope: "/",
@@ -516,9 +544,10 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
 
   if (path === "/api/me" && method === "GET") {
     const { results: myRooms } = await env.DB.prepare(
-      `SELECT r.id, r.name, r.owner_id FROM rooms r JOIN room_members m ON m.room_id = r.id
+      `SELECT r.id, r.name, r.owner_id, o.name AS owner FROM rooms r JOIN room_members m ON m.room_id = r.id
+        LEFT JOIN players o ON o.id = r.owner_id
         WHERE m.player_id = ? ORDER BY r.created_at`,
-    ).bind(me.id).all<{ id: string; name: string; owner_id: string | null }>();
+    ).bind(me.id).all<{ id: string; name: string; owner_id: string | null; owner: string | null }>();
     if (!myRooms.length) throw new HttpError(403, "You're not in any room yet.");
     const wanted = url.searchParams.get("room");
     const room = myRooms.find((r) => r.id === wanted) ?? myRooms[0];
@@ -553,9 +582,9 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
     ).bind(me.id, room.id, Date.now() - 14 * 86400000).all<GameRow>();
     return json({
       me: { id: me.id, name: me.name },
-      room: { id: room.id, name: room.name, isOwner: room.owner_id === me.id },
+      room: { id: room.id, name: room.name, title: titleOf(room.id, room.owner), isOwner: room.owner_id === me.id },
       rooms: myRooms.map((r) => ({
-        id: r.id, name: r.name, isOwner: r.owner_id === me.id,
+        id: r.id, name: r.name, title: titleOf(r.id, r.owner), isOwner: r.owner_id === me.id,
         turns: summaries.filter((x) => x.row.room_id === r.id && x.s.status === "active" && x.s.myTurn).length,
       })),
       family: others.results,
@@ -604,7 +633,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
     if (since !== null && Number(since) === row.version) return json({ unchanged: true, version: row.version });
     const g = JSON.parse(row.state) as GameState;
     if ((g as unknown as { kind?: string }).kind) throw new HttpError(404, "Game not found.");
-    return json(viewFor(g, me.id, row.id, row.version));
+    return json({ ...viewFor(g, me.id, row.id, row.version), roomTitle: await roomTitle(env, row.room_id) });
   }
 
   m = /^\/api\/games\/([\w-]+)\/move$/.exec(path);
@@ -953,7 +982,7 @@ async function handleChess(req: Request, env: Env, ctx: ExecutionContext, url: U
     if (since !== null && Number(since) === row.version) return json({ unchanged: true, version: row.version });
     const g = JSON.parse(row.state) as ChessState;
     if (g.kind !== "chess") throw new HttpError(404, "Game not found.");
-    return json(chessViewFor(g, me.id, row.id, row.version)); // non-players get a read-only view
+    return json({ ...chessViewFor(g, me.id, row.id, row.version), roomTitle: await roomTitle(env, row.room_id) }); // non-players get a read-only view
   }
 
   m = /^\/api\/chess\/([\w-]+)\/action$/.exec(path);
@@ -1076,7 +1105,7 @@ async function handleGo(req: Request, env: Env, ctx: ExecutionContext, url: URL,
     if (since !== null && Number(since) === row.version) return json({ unchanged: true, version: row.version });
     const g = JSON.parse(row.state) as Go.GoState;
     if (g.kind !== "go") throw new HttpError(404, "Game not found.");
-    return json(Go.goViewFor(g, me.id, row.id, row.version)); // non-players get a read-only view
+    return json({ ...Go.goViewFor(g, me.id, row.id, row.version), roomTitle: await roomTitle(env, row.room_id) }); // non-players get a read-only view
   }
 
   m = /^\/api\/go\/([\w-]+)\/action$/.exec(path);
@@ -1218,8 +1247,9 @@ async function handleSea(req: Request, env: Env, ctx: ExecutionContext, url: URL
     const g = JSON.parse(row.state) as Sea.SeaState;
     if (g.kind !== "sea") throw new HttpError(404, "Game not found.");
     // Non-players get a watcher's view with both fleets hidden.
-    if (Sea.seatOf(g, me.id) === null) return json(Sea.seaSpectatorView(g, row.id, row.version));
-    return json(Sea.seaViewFor(g, me.id, row.id, row.version));
+    const roomT = await roomTitle(env, row.room_id);
+    if (Sea.seatOf(g, me.id) === null) return json({ ...Sea.seaSpectatorView(g, row.id, row.version), roomTitle: roomT });
+    return json({ ...Sea.seaViewFor(g, me.id, row.id, row.version), roomTitle: roomT });
   }
 
   m = /^\/api\/sea\/([\w-]+)\/action$/.exec(path);
@@ -1282,9 +1312,17 @@ async function handleSea(req: Request, env: Env, ctx: ExecutionContext, url: URL
  *  so "Add to Home Screen" opens straight into that person's link. */
 async function serveShell(req: Request, env: Env, token: string): Promise<Response> {
   const res = await env.ASSETS.fetch(new URL("/index.html", req.url).toString());
+  const title = (await titleForToken(env, token)).replace(/[<>&"]/g, "");
   return new HTMLRewriter()
     .on("link[rel=manifest]", {
       element(el) { el.setAttribute("href", `/api/manifest/${token}`); },
+    })
+    .on("title", { element(el) { el.setInnerContent(title); } })
+    .on("head", {
+      element(el) {
+        // Used by WhatsApp and other apps for the link preview.
+        el.append(`<meta property="og:title" content="${title}" /><meta property="og:description" content="You're invited to play word games, chess and more." />`, { html: true });
+      },
     })
     .transform(new Response(res.body, {
       status: 200,

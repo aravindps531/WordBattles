@@ -24,7 +24,7 @@ function App() {
   if (api && token) return <HomePage api={api} token={token} />;
   return (
     <div class="page">
-      <h1 class="title">Sarathys' Game Room</h1>
+      <h1 class="title">Game Room</h1>
       <p>This is a private family games site. Open the personal link you were sent to play.</p>
     </div>
   );

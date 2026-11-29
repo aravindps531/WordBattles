@@ -27,6 +27,7 @@ export function HomePage({ api, token }: { api: Api; token: string }) {
       setData(d);
       setError(null);
       api.room = d.room.id;
+      document.title = d.room.title;
       try { localStorage.setItem(ROOM_KEY, d.room.id); } catch { /* ignore */ }
     }).catch((e) => setError(e.message));
   }, [api, room]);
@@ -42,7 +43,7 @@ export function HomePage({ api, token }: { api: Api; token: string }) {
   if (error && !data) {
     return (
       <div class="page">
-        <h1 class="title">Sarathys' Game Room</h1>
+        <h1 class="title">Game Room</h1>
         <p class="error-box">{error}</p>
       </div>
     );
@@ -60,7 +61,7 @@ export function HomePage({ api, token }: { api: Api; token: string }) {
   const multiRoom = data.rooms.length > 1;
   return (
     <div class="page">
-      <h1 class="title">Sarathys' Game Room</h1>
+      <h1 class="title">{data.room.title}</h1>
       {multiRoom && (
         <div class="room-switch" role="tablist" aria-label="Rooms">
           {data.rooms.map((r) => (

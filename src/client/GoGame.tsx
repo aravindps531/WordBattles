@@ -57,6 +57,8 @@ export function GoPage({ api, token, gameId }: { api: Api; token: string; gameId
   const applyView = useCallback((v: GoView) => {
     if (versionRef.current !== v.version) setPending(null);
     versionRef.current = v.version;
+    const t = (v as { roomTitle?: string }).roomTitle;
+    if (t) document.title = t;
     setView(v);
   }, []);
 

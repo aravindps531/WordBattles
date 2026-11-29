@@ -8,6 +8,7 @@ Players belong to one or more **rooms** (e.g. Family, Viji's Friends). Each room
 
 - You (admin) create rooms and pick an owner on `/admin`.
 - The owner adds and removes friends from their home screen (**Manage room**) and sends each person their link on WhatsApp. Names only need to be unique within a room.
+- Each room is branded after its owner ("PViji's Game Room"); only the Family room uses "Sarathys' Game Room". This covers the page title, link previews, the home-screen app name and invite messages.
 - Removing someone makes them leave their games in that room; if they're in no other room, their link stops working.
 
 ## Watching

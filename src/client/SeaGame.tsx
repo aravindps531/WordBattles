@@ -71,6 +71,8 @@ export function SeaPage({ api, token, gameId }: { api: Api; token: string; gameI
   const applyView = useCallback((v: SeaView) => {
     if (versionRef.current !== v.version) setAims([]);
     versionRef.current = v.version;
+    const t = (v as { roomTitle?: string }).roomTitle;
+    if (t) document.title = t;
     setView(v);
   }, []);
 

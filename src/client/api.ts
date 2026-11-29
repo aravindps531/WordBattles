@@ -98,8 +98,8 @@ export interface MeResponse {
   family: { id: string; name: string }[];
   games: AnySummary[];
   familyGames?: WatchSummary[];
-  room: { id: string; name: string; isOwner: boolean };
-  rooms: { id: string; name: string; isOwner: boolean; turns: number }[];
+  room: { id: string; name: string; title: string; isOwner: boolean };
+  rooms: { id: string; name: string; title: string; isOwner: boolean; turns: number }[];
 }
 
 export interface RoomMember { id: string; name: string; isOwner: boolean; link: string | null }

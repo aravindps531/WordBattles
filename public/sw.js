@@ -5,7 +5,7 @@ self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("push", (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { data = { title: "Game Room", body: event.data?.text() }; }
-  const title = data.title || "Sarathys' Game Room";
+  const title = data.title || "Game Room";
   event.waitUntil(Promise.all([
     self.registration.showNotification(title, {
       body: data.body || "",

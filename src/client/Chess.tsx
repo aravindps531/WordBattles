@@ -81,6 +81,8 @@ export function ChessPage({ api, token, gameId }: { api: Api; token: string; gam
       setPending(null);
     }
     versionRef.current = v.version;
+    const t = (v as { roomTitle?: string }).roomTitle;
+    if (t) document.title = t;
     setView(v);
   }, []);
 
