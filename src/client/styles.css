@@ -527,3 +527,11 @@ input {
 .member-chip .x { border: 0; background: none; font-size: 1.1rem; line-height: 1; cursor: pointer; color: var(--bad); padding: 0 2px; }
 select { font: inherit; min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); }
 .added-text { margin: 0; }
+
+/* ---------- emoji picker tabs */
+.emoji-tabs { display: flex; gap: 4px; overflow-x: auto; padding: 6px 8px 0; background: var(--surface); border-top: 1px solid var(--line); scrollbar-width: none; }
+.emoji-tabs::-webkit-scrollbar { display: none; }
+.emoji-tab { flex: none; border: 1px solid var(--line); background: var(--bg); border-radius: 99px; padding: 0 12px; min-height: 34px; font-weight: 700; font-size: 0.85rem; cursor: pointer; white-space: nowrap; }
+.emoji-tab.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.emoji-tabs + .emoji-grid { border-top: 0; }
+.bubble-row .bubble.emoji-only { background: transparent; border-color: transparent; }

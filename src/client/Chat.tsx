@@ -2,13 +2,21 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Api, ChatMessage } from "./api";
 
 const POLL_MS = 15000;
-const QUICK = ["👍", "😂", "❤️", "😮", "👏", "🎉", "🙏", "🔥"];
-const MORE = [
-  "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😊", "🙂", "😉", "😍", "🥰", "😘", "😋", "😎", "🤓",
-  "🤔", "🤨", "😐", "🙄", "😏", "😬", "😌", "😴", "🥱", "😢", "😭", "😤", "😡", "🤯", "😱", "🥳",
-  "😇", "🤗", "🤭", "🤫", "😈", "👻", "🙈", "🙉", "👍", "👎", "👌", "✌️", "🤞", "👋", "🙌", "💪",
-  "❤️", "🧡", "💛", "💚", "💙", "💜", "💔", "💯", "✨", "⭐", "🏆", "🥇", "🎯", "🎲", "🧩", "♟️",
-  "📖", "🧠", "💡", "⏳", "☕", "🍵", "🍰", "🌸", "🌞", "🌙", "🎂", "🎁",
+const QUICK = ["👍", "😂", "❤️", "😡", "👏", "🎉", "🙏", "🔥"];
+const CATEGORIES: { label: string; emojis: string[] }[] = [
+  { label: "Faces", emojis: [
+    "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "😊", "🙂", "😉", "😍", "🥰", "😘", "😋", "😎",
+    "🤓", "🤔", "🤨", "😐", "😑", "😏", "😬", "😌", "😴", "🥱", "😮", "😱", "🤯", "🥳", "😇", "🤗",
+    "🤭", "🫣", "🤫", "🥴", "😢", "😭", "🥺", "🙈", "🙉", "🙊", "👻",
+  ] },
+  { label: "Angry & teasing", emojis: [
+    "😠", "😡", "🤬", "😤", "😈", "👿", "💀", "🤡", "😒", "🙄", "🫠", "😾", "👊", "🤦", "🤷", "😜", "😝", "🤪",
+  ] },
+  { label: "Hands", emojis: ["👍", "👎", "👌", "✌️", "🤞", "👋", "🙌", "👏", "🙏", "💪", "🤝", "✋", "☝️", "👉", "🤙", "🫶"] },
+  { label: "Hearts", emojis: ["❤️", "🧡", "💛", "💚", "💙", "💜", "🤍", "🖤", "💔", "💕", "💖", "💯", "✨", "⭐", "🌟"] },
+  { label: "Celebrate", emojis: ["🎉", "🥳", "🏆", "🥇", "🥈", "🥉", "💯", "🔥", "🎂", "🎁", "🎊", "👑", "🌸", "🌞", "🌙"] },
+  { label: "Food & drink", emojis: ["☕", "🍵", "🍛", "🫓", "🥭", "🍰", "🍪", "🍫", "🍕", "🍌", "🥥", "🍚"] },
+  { label: "Games", emojis: ["♟️", "🎲", "🧩", "🎯", "⚓", "🚢", "🧠", "📖", "💡", "⏳", "🤞", "🍀"] },
 ];
 
 /** True when a message is only emoji (shown larger, like most chat apps). */
@@ -90,6 +98,7 @@ export function ChatPanel({ messages, meId, onSend, onClose }: {
 }) {
   const [text, setText] = useState("");
   const [showMore, setShowMore] = useState(false);
+  const [tab, setTab] = useState(0);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -164,8 +173,16 @@ export function ChatPanel({ messages, meId, onSend, onClose }: {
             aria-label="More emoji" aria-expanded={showMore}>{showMore ? "×" : "😊+"}</button>
         </div>
         {showMore && (
-          <div class="emoji-grid" aria-label="Emoji">
-            {MORE.map((e) => <button key={e} class="emoji-btn" onClick={() => insert(e)} aria-label={`Insert ${e}`}>{e}</button>)}
+          <div class="emoji-tabs" role="tablist" aria-label="Emoji categories">
+            {CATEGORIES.map((c, i) => (
+              <button key={c.label} role="tab" aria-selected={tab === i} class={`emoji-tab ${tab === i ? "on" : ""}`}
+                onClick={() => setTab(i)}>{c.label}</button>
+            ))}
+          </div>
+        )}
+        {showMore && (
+          <div class="emoji-grid" aria-label={CATEGORIES[tab].label}>
+            {CATEGORIES[tab].emojis.map((e) => <button key={e} class="emoji-btn" onClick={() => insert(e)} aria-label={`Insert ${e}`}>{e}</button>)}
           </div>
         )}
         {error && <p class="msg error">{error}</p>}
