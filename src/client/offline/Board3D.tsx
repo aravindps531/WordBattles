@@ -62,6 +62,7 @@ export function Board3D(props: Board3DProps) {
     scene.background = new THREE.Color(0x2a211b);
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.6; // softer reflections: wood and ivory, not glass
     const mats = makeMaterials();
 
     // Board
@@ -69,7 +70,8 @@ export function Board3D(props: Board3DProps) {
     for (let f = 0; f < 8; f++) for (let r = 1; r <= 8; r++) {
       const sq = `${FILES[f]}${r}`;
       const light = (f + r) % 2 === 1;
-      const m = new THREE.Mesh(new THREE.BoxGeometry(1, 0.08, 1), light ? mats.lightSquare : mats.darkSquare);
+      const v = (f * 3 + r * 5) % 4;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(1, 0.08, 1), light ? mats.lightSquares[v] : mats.darkSquares[v]);
       m.position.copy(sqPos(sq)).setY(-0.04);
       m.receiveShadow = true;
       m.userData.square = sq;
@@ -90,7 +92,7 @@ export function Board3D(props: Board3DProps) {
     scene.add(ground);
 
     // Lights
-    const key = new THREE.DirectionalLight(0xffffff, 2.2);
+    const key = new THREE.DirectionalLight(0xfff6ea, 2.4);
     key.position.set(-5, 11, 7);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);

@@ -372,13 +372,61 @@ export function pieceGeometry(type: PieceType): PieceGeometry {
 
 // ------------------------------------------------------------------ materials (Option B: ivory, rosewood, brass)
 
+/** Wood grain drawn on a canvas (no image files, so it works offline). Each seed gives a different plank. */
+function woodTexture(base: string, grain: string, seed: number): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d")!;
+  let st = seed * 9301 + 49297;
+  const rnd = () => ((st = (st * 16807) % 2147483647) / 2147483647);
+  g.fillStyle = base;
+  g.fillRect(0, 0, size, size);
+  // Broad soft colour variation
+  for (let i = 0; i < 7; i++) {
+    g.globalAlpha = 0.04 + rnd() * 0.07;
+    g.fillStyle = grain;
+    g.fillRect(rnd() * size, 0, 25 + rnd() * 70, size);
+  }
+  // Fine wavy grain lines along the plank
+  g.strokeStyle = grain;
+  for (let i = 0; i < 260; i++) {
+    const x0 = rnd() * size;
+    g.globalAlpha = 0.04 + rnd() * 0.16;
+    g.lineWidth = 0.4 + rnd() * 2.2;
+    const amp = 1.5 + rnd() * 5, freq = 0.004 + rnd() * 0.01, ph = rnd() * 6.28;
+    g.beginPath();
+    for (let y = 0; y <= size; y += 8) {
+      const x = x0 + Math.sin(y * freq + ph) * amp + Math.sin(y * 0.0025 + i * 0.3) * 8;
+      if (y === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
 export function makeMaterials() {
+  const wood = (base: string, grain: string, seed: number, roughness: number) =>
+    new THREE.MeshStandardMaterial({ map: woodTexture(base, grain, seed), roughness, metalness: 0 });
+  // Several planks per colour so neighbouring squares don't look identical.
+  const lightSquares = [1, 2, 3, 4].map((s) => wood("#d2a872", "#946234", s, 0.74));
+  const darkSquares = [5, 6, 7, 8].map((s) => wood("#6e4325", "#3b2010", s, 0.7));
   return {
-    ivory: new THREE.MeshPhysicalMaterial({ color: 0xf2e8d2, roughness: 0.38, clearcoat: 0.5, sheen: 0.4, sheenColor: new THREE.Color(0xfff4e0) }),
-    rosewood: new THREE.MeshPhysicalMaterial({ color: 0x5b2617, roughness: 0.42, clearcoat: 0.55 }),
-    brass: new THREE.MeshPhysicalMaterial({ color: 0xb48a4a, metalness: 1, roughness: 0.3 }),
-    lightSquare: new THREE.MeshPhysicalMaterial({ color: 0xdcb98a, roughness: 0.45, clearcoat: 0.4 }),
-    darkSquare: new THREE.MeshPhysicalMaterial({ color: 0x6b3f22, roughness: 0.45, clearcoat: 0.4 }),
-    frame: new THREE.MeshPhysicalMaterial({ color: 0x4a2414, roughness: 0.4, clearcoat: 0.5 }),
+    // Real ivory: warm, creamy and softly matte rather than glossy white.
+    ivory: new THREE.MeshPhysicalMaterial({
+      color: 0xd8c39a, roughness: 0.6, specularIntensity: 0.45, clearcoat: 0.08, clearcoatRoughness: 0.6,
+      sheen: 0.25, sheenColor: new THREE.Color(0xf6e3bd),
+    }),
+    rosewood: new THREE.MeshPhysicalMaterial({ color: 0x4a1c0e, roughness: 0.58, specularIntensity: 0.5, clearcoat: 0.12, clearcoatRoughness: 0.5 }),
+    brass: new THREE.MeshPhysicalMaterial({ color: 0xb08a4e, metalness: 1, roughness: 0.42 }),
+    lightSquare: lightSquares[0],
+    darkSquare: darkSquares[0],
+    lightSquares,
+    darkSquares,
+    frame: wood("#4a2414", "#26100a", 9, 0.62),
   };
 }
