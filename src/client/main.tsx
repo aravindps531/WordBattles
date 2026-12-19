@@ -10,13 +10,20 @@ import { HomePage } from "./Home";
 import { registerServiceWorker } from "./push";
 import "./styles.css";
 
-/** Loads the 3D offline chess module only when it's opened (it includes the 3D engine). */
-function OfflineChessRoute() {
-  const [Comp, setComp] = useState<null | ((p: { backHref: string | null }) => preact.JSX.Element)>(null);
-  useEffect(() => { import("./offline/OfflineChess").then((m) => setComp(() => m.OfflineChess)); }, []);
+type OfflineComp = (p: { backHref: string | null }) => preact.JSX.Element;
+const OFFLINE: Record<string, { label: string; load: () => Promise<OfflineComp> }> = {
+  "/offline-chess": { label: "chess", load: () => import("./offline/OfflineChess").then((m) => m.OfflineChess) },
+  "/offline-go": { label: "Go", load: () => import("./offline/OfflineGo").then((m) => m.OfflineGo) },
+  "/offline-words": { label: "Word Battles", load: () => import("./offline/OfflineWords").then((m) => m.OfflineWords) },
+};
+
+/** Loads an offline game module only when it's opened (offline chess includes the 3D engine). */
+function OfflineRoute({ path }: { path: string }) {
+  const [Comp, setComp] = useState<null | OfflineComp>(null);
+  useEffect(() => { OFFLINE[path].load().then((c) => setComp(() => c)); }, [path]);
   let back: string | null = null;
   try { back = localStorage.getItem("swb-home"); } catch { /* ignore */ }
-  return Comp ? <Comp backHref={back} /> : <div class="page"><p class="muted center">Loading chess...</p></div>;
+  return Comp ? <Comp backHref={back} /> : <div class="page"><p class="muted center">Loading {OFFLINE[path].label}...</p></div>;
 }
 
 function App() {
@@ -26,7 +33,8 @@ function App() {
   const api = useMemo(() => (token ? new Api(token) : null), [token]);
 
   if (path.startsWith("/admin")) return <AdminPage />;
-  if (path.startsWith("/offline-chess")) return <OfflineChessRoute />;
+  const offline = Object.keys(OFFLINE).find((k) => path === k || path === k + "/");
+  if (offline) return <OfflineRoute path={offline} />;
   if (api && token && m?.[2] === "c") return <ChessPage api={api} token={token} gameId={m[3]} />;
   if (api && token && m?.[2] === "sea") return <SeaPage api={api} token={token} gameId={m[3]} />;
   if (api && token && m?.[2] === "go") return <GoPage api={api} token={token} gameId={m[3]} />;

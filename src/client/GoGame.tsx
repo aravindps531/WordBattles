@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
-  currentBoard, describeGoEnd, groupAt, other, playerOf, pointName, scoreGame, starPoints, tryPlace,
+  currentBoard, describeGoEnd, groupAt, other, playerOf, pointName, scoreGame, tryPlace,
   type GoColor, type GoView,
 } from "../shared/go";
+import { GoBoard, groupsInAtari } from "./GoBoard";
 import type { Api, ApiError, GoAction } from "./api";
 import { ChatPanel, useChat } from "./Chat";
 import { GoHowTo, HowToButton, HowToPanel, useHowTo } from "./HowTo";
@@ -10,8 +11,6 @@ import { GoHowTo, HowToButton, HowToPanel, useHowTo } from "./HowTo";
 const POLL_MS = 15000;
 const CONFIRM_KEY = "swb-go-confirm";
 const HINTS_KEY = "swb-go-hints";
-const PAD = 0.9; // board margin in grid units (room for coordinates)
-const LETTERS = "ABCDEFGHJKLMNOPQRST";
 
 function readBool(key: string, fallback: boolean) {
   try { const v = localStorage.getItem(key); return v === null ? fallback : v === "1"; } catch { return fallback; }
@@ -28,19 +27,6 @@ function relTime(ts: number): string {
   return d === 1 ? "yesterday" : `${d} days ago`;
 }
 
-/** Points belonging to groups of `color` that have exactly one liberty. */
-function groupsInAtari(board: string, size: number, color: GoColor): Set<number> {
-  const out = new Set<number>();
-  const seen = new Set<number>();
-  for (let p = 0; p < board.length; p++) {
-    if (board[p] !== color || seen.has(p)) continue;
-    const g = groupAt(board, size, p);
-    g.stones.forEach((s) => seen.add(s));
-    if (g.liberties.size === 1) g.stones.forEach((s) => out.add(s));
-  }
-  return out;
-}
-
 export function GoPage({ api, token, gameId }: { api: Api; token: string; gameId: string }) {
   const [view, setView] = useState<GoView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -52,7 +38,6 @@ export function GoPage({ api, token, gameId }: { api: Api; token: string; gameId
   const [hints, setHints] = useState(() => readBool(HINTS_KEY, false));
   const [chatOpen, setChatOpen] = useState(() => new URLSearchParams(location.search).has("chat"));
   const versionRef = useRef<number | undefined>(undefined);
-  const svgRef = useRef<SVGSVGElement>(null);
 
   const applyView = useCallback((v: GoView) => {
     if (versionRef.current !== v.version) setPending(null);
@@ -144,16 +129,8 @@ export function GoPage({ api, token, gameId }: { api: Api; token: string; gameId
     [hints, view, live, shownBoard, opp, pending],
   );
 
-  const onBoardClick = (e: MouseEvent) => {
-    if (!view || !live || busy || watching || !svgRef.current) return;
-    const rect = svgRef.current.getBoundingClientRect();
-    const units = view.size - 1 + PAD * 2;
-    const x = ((e.clientX - rect.left) / rect.width) * units - PAD;
-    const y = ((e.clientY - rect.top) / rect.height) * units - PAD;
-    const c = Math.round(x), r = Math.round(y);
-    if (c < 0 || r < 0 || c >= view.size || r >= view.size) return;
-    if (Math.hypot(x - c, y - r) > 0.55) return;
-    const p = r * view.size + c;
+  const onPoint = (p: number) => {
+    if (!view || !live || busy || watching) return;
 
     if (scoring) {
       if (currentBoard(view)[p] !== ".") act("toggle-dead", p);
@@ -184,12 +161,10 @@ export function GoPage({ api, token, gameId }: { api: Api; token: string; gameId
   if (!view) return <div class="page"><p class="muted center">Loading game...</p></div>;
 
   const n = view.size;
-  const units = n - 1 + PAD * 2;
   const theirName = playerOf(view, opp).name;
   const nameOf = (c: GoColor) => (c === my ? "You" : playerOf(view, c).name);
   const youWon = view.result?.winner === my;
   const pendingWarn = pending !== null && hints && groupAt(shownBoard, n, pending).liberties.size === 1;
-  const stars = new Set(starPoints(view.size));
 
   const PlayerBar = ({ c }: { c: GoColor }) => {
     const toMove = view.phase === "play" && view.turn === c;
@@ -265,44 +240,8 @@ export function GoPage({ api, token, gameId }: { api: Api; token: string; gameId
       <div class="board-wrap">
         <div class="chess-col">
           <PlayerBar c={opp} />
-          <svg ref={svgRef} class="goboard" viewBox={`0 0 ${units} ${units}`} onClick={onBoardClick} role="img"
-            aria-label={`Go board, ${n} by ${n}`}>
-            <rect x="0" y="0" width={units} height={units} rx="0.25" fill="#dcb35c" />
-            {Array.from({ length: n }, (_, i) => (
-              <g key={i}>
-                <line x1={PAD} y1={PAD + i} x2={PAD + n - 1} y2={PAD + i} stroke="#3b2a14" stroke-width="0.04" />
-                <line x1={PAD + i} y1={PAD} x2={PAD + i} y2={PAD + n - 1} stroke="#3b2a14" stroke-width="0.04" />
-                <text x={PAD + i} y={PAD - 0.55} class="gcoord">{LETTERS[i]}</text>
-                <text x={PAD - 0.6} y={PAD + i + 0.12} class="gcoord">{n - i}</text>
-              </g>
-            ))}
-            {[...stars].map((p) => <circle key={`s${p}`} cx={PAD + (p % n)} cy={PAD + Math.floor(p / n)} r="0.1" fill="#3b2a14" />)}
-            {[...territory].map(([p, c]) => (
-              <rect key={`t${p}`} x={PAD + (p % n) - 0.11} y={PAD + Math.floor(p / n) - 0.11} width="0.22" height="0.22"
-                fill={c === "b" ? "#111" : "#fff"} opacity="0.75" stroke="#555" stroke-width="0.015" />
-            ))}
-            {[...shownBoard].map((ch, p) => {
-              if (ch === ".") return null;
-              const cx = PAD + (p % n), cy = PAD + Math.floor(p / n);
-              const isDead = dead.has(p);
-              return (
-                <g key={p} opacity={isDead ? 0.4 : 1}>
-                  <circle cx={cx} cy={cy} r="0.47" fill={ch === "b" ? "url(#gb)" : "url(#gw)"} stroke={ch === "w" ? "#888" : "none"} stroke-width="0.03" />
-                  {isDead && <path d={`M${cx - 0.2} ${cy - 0.2}L${cx + 0.2} ${cy + 0.2}M${cx + 0.2} ${cy - 0.2}L${cx - 0.2} ${cy + 0.2}`} stroke="#c0392b" stroke-width="0.08" />}
-                  {p === lastPoint && !isDead && <circle cx={cx} cy={cy} r="0.2" fill="none" stroke={ch === "b" ? "#fff" : "#111"} stroke-width="0.07" />}
-                  {danger.has(p) && <circle cx={cx} cy={cy} r="0.5" fill="none" stroke="#e74c3c" stroke-width="0.08" />}
-                  {chances.has(p) && <circle cx={cx} cy={cy} r="0.5" fill="none" stroke="#27ae60" stroke-width="0.08" stroke-dasharray="0.15 0.1" />}
-                </g>
-              );
-            })}
-            {pending !== null && (
-              <circle cx={PAD + (pending % n)} cy={PAD + Math.floor(pending / n)} r="0.5" fill="none" stroke="#7a2e1f" stroke-width="0.07" />
-            )}
-            <defs>
-              <radialGradient id="gb" cx="0.35" cy="0.35" r="0.7"><stop offset="0" stop-color="#666" /><stop offset="1" stop-color="#0a0a0a" /></radialGradient>
-              <radialGradient id="gw" cx="0.35" cy="0.35" r="0.75"><stop offset="0" stop-color="#fff" /><stop offset="1" stop-color="#d6d6d6" /></radialGradient>
-            </defs>
-          </svg>
+          <GoBoard size={n} board={shownBoard} lastPoint={lastPoint} pending={pending} dead={dead} territory={territory}
+            danger={danger} chances={chances} onPoint={onPoint} />
           <PlayerBar c={my} />
         </div>
       </div>

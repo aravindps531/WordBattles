@@ -1,4 +1,4 @@
-// Service worker: keeps the app working offline (for offline chess) and shows
+// Service worker: keeps the app working offline (offline chess, Go and Word Battles) and shows
 // "your turn" notifications.
 //
 // The build replaces the next line with the real file list and a version string,
@@ -44,8 +44,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // App files, pieces, icons and the chess engine: use the saved copy, otherwise fetch and save it.
-  if (/^\/(assets|engine|pieces|icons)\//.test(url.pathname) || url.pathname === "/manifest.webmanifest") {
+  // App files, pieces, icons, the chess engine and the word list: use the saved copy, otherwise fetch and save it.
+  if (/^\/(assets|engine|pieces|icons)\//.test(url.pathname) || url.pathname === "/manifest.webmanifest" || url.pathname === "/words-v1.txt") {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE);
       const hit = await cache.match(req);

@@ -50,8 +50,12 @@ export function HomePage({ api, token }: { api: Api; token: string }) {
         {offline ? (
           <section class="card">
             <h2>You're offline</h2>
-            <p class="muted">Online games need the internet. You can still play chess on this device.</p>
-            <a class="btn primary wide" href="/offline-chess">Play offline chess</a>
+            <p class="muted">Online games need the internet. You can still play these on this device:</p>
+            <div class="offline-choices">
+              <a class="btn primary wide" href="/offline-words">Word Battles</a>
+              <a class="btn primary wide" href="/offline-chess">Chess</a>
+              <a class="btn primary wide" href="/offline-go">Go</a>
+            </div>
           </section>
         ) : <p class="error-box">{error}</p>}
       </div>
@@ -172,7 +176,7 @@ function NewGame({ api, token, family }: { api: Api; token: string; family: { id
       </div>
 
       {kind === "words" ? (
-        family.length === 0 ? <p class="muted">No one else is in this room yet.</p> : (
+        family.length === 0 ? <><p class="muted">No one else is in this room yet.</p><a class="offline-link" href="/offline-words">Play on one device, passing it around (works without internet) &rarr;</a></> : (
           <>
             <p class="muted small">Board</p>
             <div class="pick">
@@ -203,6 +207,7 @@ function NewGame({ api, token, family }: { api: Api; token: string; family: { id
             <button class="btn primary wide" disabled={picking.size === 0 || creating} onClick={startWords}>
               {creating ? "Starting..." : `Start ${wordVariant === "mega" ? "Mega " : ""}Word Battle${picking.size ? ` with ${picking.size + 1} players` : ""}`}
             </button>
+            <a class="offline-link" href="/offline-words">Play on one device, passing it around (works without internet) &rarr;</a>
           </>
         )
       ) : kind === "sea" ? (
@@ -244,7 +249,7 @@ function NewGame({ api, token, family }: { api: Api; token: string; family: { id
           </button>
         </>
       ) : kind === "go" ? (
-        family.length === 0 ? <p class="muted">No one else is in this room yet.</p> : (
+        family.length === 0 ? <><p class="muted">No one else is in this room yet.</p><a class="offline-link" href="/offline-go">Play on this device, even without internet &rarr;</a></> : (
           <>
             <p class="muted small">Play against</p>
             <div class="pick">
@@ -286,6 +291,7 @@ function NewGame({ api, token, family }: { api: Api; token: string; family: { id
             <button class="btn primary wide" disabled={!opponent || opponent === "cpu" || creating} onClick={startGo}>
               {creating ? "Starting..." : `Start ${goSize}x${goSize} Go game`}
             </button>
+            <a class="offline-link" href="/offline-go">Play on this device, even without internet &rarr;</a>
           </>
         )
       ) : (

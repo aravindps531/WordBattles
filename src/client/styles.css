@@ -562,3 +562,11 @@ select { font: inherit; min-height: 44px; padding: 0 10px; border: 1px solid var
   .offline-board { height: calc(100dvh - 120px); }
   .offline-2d { --bsize: min(calc(100dvh - 130px), calc(100vw - 380px)); }
 }
+.offline-choices { display: grid; gap: 8px; }
+/* ---------- offline Word Battles (pass the device around) */
+.pass-cover { text-align: center; background: var(--mine-bg); border: 2px dashed var(--mine); border-radius: 12px; padding: 14px; display: grid; gap: 6px; }
+.pass-cover p { margin: 0; }
+.words-names { grid-template-columns: 1fr 1fr; }
+.name-row { display: flex; gap: 6px; align-items: center; }
+.name-row input { flex: 1; min-width: 0; }
+.offline-word-actions { margin-top: 6px; }

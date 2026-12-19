@@ -14,13 +14,14 @@ function offlinePrecache(): Plugin {
     apply: "build",
     closeBundle() {
       const dist = join(process.cwd(), "dist");
-      const skip = new Set(["sw.js", "_headers", "words-v1.txt"]); // the word list isn't needed offline
+      const skip = new Set(["sw.js", "_headers"]);
+      const keepTxt = new Set(["words-v1.txt"]); // the word list, for offline Word Battles
       const files: string[] = [];
       const walk = (dir: string) => {
         for (const name of readdirSync(dir)) {
           const full = join(dir, name);
           if (statSync(full).isDirectory()) walk(full);
-          else if (!skip.has(name) && !name.endsWith(".map") && !name.endsWith(".txt")) files.push("/" + relative(dist, full).split("\\").join("/"));
+          else if (!skip.has(name) && !name.endsWith(".map") && (!name.endsWith(".txt") || keepTxt.has(name))) files.push("/" + relative(dist, full).split("\\").join("/"));
         }
       };
       walk(dist);

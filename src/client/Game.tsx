@@ -41,12 +41,12 @@ function relTime(ts: number): string {
   return d === 1 ? "yesterday" : `${d} days ago`;
 }
 
-function moveText(view: GameView, m: Move, mySeat: number | null): string {
+export function moveText(view: GameView, m: Move, mySeat: number | null): string {
   const who = m.seat === mySeat ? "You" : view.seats[m.seat].name;
   switch (m.kind) {
     case "play": {
       const words = (m.words ?? []).map((w) => `${w.w} ${w.s}`).join(", ");
-      return `${who} played ${m.words?.[0]?.w} for ${m.score}${m.bingo ? " (all 7 tiles, +50)" : ""}${(m.words?.length ?? 0) > 1 ? ` (${words})` : ""}`;
+      return `${who} played ${m.words?.[0]?.w} for ${m.score}${m.bingo ? " (all ${rulesFor(view.variant).rackSize} tiles, +50)" : ""}${(m.words?.length ?? 0) > 1 ? ` (${words})` : ""}`;
     }
     case "exchange": return `${who} swapped ${m.count} tile${m.count === 1 ? "" : "s"}`;
     case "pass": return `${who} passed`;
@@ -545,7 +545,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
   );
 }
 
-function Tile({ letter, blank, pending }: { letter: string; blank?: boolean; pending?: boolean }) {
+export function Tile({ letter, blank, pending }: { letter: string; blank?: boolean; pending?: boolean }) {
   return (
     <span class={`tile ${blank ? "blank" : ""} ${pending ? "pending" : ""}`}>
       <span class="l">{letter}</span>
@@ -581,7 +581,7 @@ function TurnBanner({ view, myTurn, turnName, nextName, winners, mySeat }: {
   );
 }
 
-function PreviewLine({ preview, myTurn, swapMode, swapCount, hasCursor }: {
+export function PreviewLine({ preview, myTurn, swapMode, swapCount, hasCursor }: {
   preview: { ok: boolean; res: ReturnType<typeof evaluatePlacement> | null; invalid: string[]; error: string | null } | null;
   myTurn: boolean; swapMode: boolean; swapCount: number; hasCursor: boolean;
 }) {
