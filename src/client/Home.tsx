@@ -22,6 +22,8 @@ export function HomePage({ api, token }: { api: Api; token: string }) {
   const [room, setRoom] = useState<string | null>(savedRoom);
   const [managing, setManaging] = useState(false);
 
+  useEffect(() => { try { localStorage.setItem("swb-home", location.pathname); } catch { /* ignore */ } }, []);
+
   const load = useCallback(() => {
     api.me(room).then((d) => {
       setData(d);
@@ -41,10 +43,17 @@ export function HomePage({ api, token }: { api: Api; token: string }) {
   }, [load]);
 
   if (error && !data) {
+    const offline = !navigator.onLine || /internet connection/i.test(error);
     return (
       <div class="page">
         <h1 class="title">Game Room</h1>
-        <p class="error-box">{error}</p>
+        {offline ? (
+          <section class="card">
+            <h2>You're offline</h2>
+            <p class="muted">Online games need the internet. You can still play chess on this device.</p>
+            <a class="btn primary wide" href="/offline-chess">Play offline chess</a>
+          </section>
+        ) : <p class="error-box">{error}</p>}
       </div>
     );
   }
@@ -311,6 +320,7 @@ function NewGame({ api, token, family }: { api: Api; token: string; family: { id
           <button class="btn primary wide" disabled={!opponent || creating} onClick={startChess}>
             {creating ? "Starting..." : "Start chess game"}
           </button>
+          <a class="offline-link" href="/offline-chess">Play on this device, even without internet (3D board) &rarr;</a>
         </>
       )}
     </section>

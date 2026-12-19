@@ -45,6 +45,12 @@ Every family member can watch games they aren't playing in ("Family games to wat
 - Play family or the computer (Easy: random with follow-up; Smart: probability hunting). Computer turns run instantly on the server.
 - Ship positions never leave the server until the game ends.
 
+## Offline chess (3D, one device)
+
+- Open from the Chess tab ("Play on this device, even without internet") or `/offline-chess`. Works with no internet once the app has been opened online (the service worker saves the app, pieces and chess engine on the device).
+- Two players taking turns on one device (side-by-side view by default), or one player against the computer (levels 1-8). Undo, resign, draw, new game; games are saved on the device only.
+- 3D board with original Indian-temple-inspired pieces (lotus-bud pawns, gopuram rooks, horse knights, elephant bishops, lotus-crown queens, shikhara kings) in ivory, rosewood and brass. Drag to rotate, pinch to zoom, view presets, and a flat 2D board option.
+
 ## Chess
 
 - Full standard rules: castling, en passant, promotion (with a choice of piece), check, checkmate.

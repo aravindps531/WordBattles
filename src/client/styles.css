@@ -535,3 +535,30 @@ select { font: inherit; min-height: 44px; padding: 0 10px; border: 1px solid var
 .emoji-tab.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 .emoji-tabs + .emoji-grid { border-top: 0; }
 .bubble-row .bubble.emoji-only { background: transparent; border-color: transparent; }
+
+/* ---------- offline chess */
+.offline-link { display: block; margin-top: 12px; font-weight: 700; text-decoration: none; }
+.offline-pill { display: inline-block; background: var(--mine-bg); color: var(--mine); font-weight: 700; padding: 4px 12px; border-radius: 99px; }
+.offline-lobby .names { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.offline-card { display: flex; align-items: center; gap: 10px; }
+.offline-open { flex: 1; border: 0; background: none; text-align: left; display: grid; gap: 2px; cursor: pointer; padding: 0; font: inherit; color: inherit; }
+.offline-game {
+  max-width: 1300px; margin: 0 auto; padding: 6px; display: grid; gap: 8px;
+  grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "banner" "board" "controls";
+}
+.offline-game .game-top { grid-area: top; display: flex; justify-content: space-between; align-items: center; padding: 0 6px; }
+.offline-game .banner { grid-area: banner; }
+.offline-board { grid-area: board; position: relative; width: 100%; height: min(calc(100vw - 12px), 62dvh); border-radius: 10px; overflow: hidden; background: #2a211b; }
+.board3d { position: absolute; inset: 0; touch-action: none; }
+.board3d canvas { display: block; touch-action: none; }
+.offline-2d { --bsize: min(calc(100vw - 12px), 62dvh); width: var(--bsize); height: var(--bsize); margin: 0 auto; }
+.offline-board:has(.offline-2d) { background: transparent; display: flex; justify-content: center; }
+.offline-controls { grid-area: controls; display: grid; gap: 8px; align-content: start; padding: 0 4px; }
+.offline-controls .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.offline-controls .btn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.offline-controls .movelist { max-height: 30dvh; }
+@media (min-width: 900px) and (orientation: landscape) {
+  .offline-game { grid-template-columns: minmax(0, 1fr) 340px; grid-template-areas: "top top" "banner banner" "board controls"; }
+  .offline-board { height: calc(100dvh - 120px); }
+  .offline-2d { --bsize: min(calc(100dvh - 130px), calc(100vw - 380px)); }
+}

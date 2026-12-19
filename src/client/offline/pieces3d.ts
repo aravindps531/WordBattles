@@ -1,0 +1,384 @@
+/**
+ * Original 3D chess pieces inspired by Indian temple sculpture.
+ * Everything is generated in code (no model files), so it works offline and stays small.
+ *
+ *  King    - temple-tower (shikhara) crown with ribbed amalaka stone and kalasha finial
+ *  Queen   - jewelled lotus crown with a lotus-bud finial
+ *  Bishop  - elephant (haathi) with an ornamented headdress and a canopied howdah
+ *  Knight  - horse with jewelled harness and carved mane
+ *  Rook    - stepped temple-gateway (gopuram) tower
+ *  Pawn    - lotus bud on a fluted pillar
+ *
+ * Each piece has two parts: the carved body (ivory or rosewood) and brass trim.
+ * Pieces face +x before placement; the board rotates them to face the opponent.
+ */
+import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+
+export type PieceType = "p" | "n" | "b" | "r" | "q" | "k";
+export interface PieceGeometry { body: THREE.BufferGeometry; trim: THREE.BufferGeometry }
+
+type G = THREE.BufferGeometry;
+const V = (x: number, y: number) => new THREE.Vector2(x, y);
+const TAU = Math.PI * 2;
+
+// ------------------------------------------------------------------ building blocks
+
+/** Lathe with optional vertical fluting between y0 and y1 (smoothly faded at the ends). */
+function lathe(pts: [number, number][], flutes?: { n: number; amp: number; y0: number; y1: number }): G {
+  const g = new THREE.LatheGeometry(pts.map(([r, y]) => V(r, y)), 96);
+  if (flutes) {
+    const pos = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      if (y < flutes.y0 || y > flutes.y1) continue;
+      const t = (y - flutes.y0) / (flutes.y1 - flutes.y0);
+      const w = Math.sin(Math.PI * t); // fade in and out
+      const a = Math.atan2(x, z);
+      const s = 1 + flutes.amp * w * Math.cos(flutes.n * a);
+      pos.setXYZ(i, x * s, y, z * s);
+    }
+    g.computeVertexNormals();
+  }
+  return g;
+}
+
+const sphere = (r: number, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1): G => {
+  const g = new THREE.SphereGeometry(r, 28, 18);
+  g.scale(sx, sy, sz);
+  g.translate(x, y, z);
+  return g;
+};
+const torus = (r: number, t: number, y: number): G => {
+  const g = new THREE.TorusGeometry(r, t, 14, 96);
+  g.rotateX(Math.PI / 2);
+  g.translate(0, y, 0);
+  return g;
+};
+const cyl = (rt: number, rb: number, h: number, y: number, seg = 48): G => {
+  const g = new THREE.CylinderGeometry(rt, rb, h, seg);
+  g.translate(0, y + h / 2, 0);
+  return g;
+};
+const box = (w: number, h: number, d: number, x: number, y: number, z: number): G => {
+  const g = new THREE.BoxGeometry(w, h, d);
+  g.translate(x, y, z);
+  return g;
+};
+
+/** A ring of small pearls. */
+function pearls(r: number, y: number, n: number, size: number): G[] {
+  const out: G[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * TAU;
+    out.push(sphere(size, Math.cos(a) * r, y, Math.sin(a) * r));
+  }
+  return out;
+}
+
+/** A ring of lotus petals around the y axis. tilt: 0 = flat outward, PI/2 = upright. */
+function petals(r: number, y: number, n: number, len: number, wid: number, tilt: number, offset = 0): G[] {
+  const out: G[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = ((i + offset) / n) * TAU;
+    const g = new THREE.SphereGeometry(1, 20, 12);
+    g.scale(len / 2, wid * 0.32, wid / 2); // long along x, thin, wide along z
+    g.translate(len / 2, 0, 0);          // hinge at the inner end
+    g.rotateZ(tilt);                      // lift the petal
+    g.rotateY(-a);
+    g.translate(Math.cos(a) * r, y, Math.sin(a) * r);
+    out.push(g);
+  }
+  return out;
+}
+
+/** Lotus throne (padmapitha): stepped plinth, two rows of petals and a beaded rim. */
+function lotusBase(scale = 1): { body: G[]; trim: G[] } {
+  const s = scale;
+  const body = [
+    lathe([[0, 0], [0.37 * s, 0], [0.385 * s, 0.025], [0.375 * s, 0.05], [0.33 * s, 0.065], [0.335 * s, 0.085], [0.3 * s, 0.1], [0, 0.1]]),
+    ...petals(0.17 * s, 0.1, 16, 0.15 * s, 0.075 * s, 0.35),
+    ...petals(0.14 * s, 0.115, 16, 0.12 * s, 0.065 * s, 0.75, 0.5),
+  ];
+  const trim = [torus(0.36 * s, 0.012, 0.055), ...pearls(0.325 * s, 0.087, 28, 0.012)];
+  return { body, trim };
+}
+
+/** Ribbed crowning stone (amalaka). */
+function amalaka(r: number, y: number): G {
+  const g = new THREE.SphereGeometry(r, 64, 20);
+  g.scale(1, 0.42, 1);
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), yy = pos.getY(i), z = pos.getZ(i);
+    const s = 1 + 0.07 * Math.cos(24 * Math.atan2(x, z));
+    pos.setXYZ(i, x * s, yy, z * s);
+  }
+  g.computeVertexNormals();
+  g.translate(0, y, 0);
+  return g;
+}
+
+/** Sacred pot finial (kalasha). */
+function kalasha(y: number, s = 1): G[] {
+  const pot = lathe([[0, 0], [0.035 * s, 0], [0.06 * s, 0.03 * s], [0.055 * s, 0.065 * s], [0.025 * s, 0.085 * s],
+    [0.035 * s, 0.1 * s], [0.018 * s, 0.115 * s], [0.012 * s, 0.15 * s], [0, 0.17 * s]]);
+  pot.translate(0, y, 0);
+  return [pot];
+}
+
+/** Lotus bud: a pointed bud wrapped by upright petals. */
+function lotusBud(y: number, s = 1): G[] {
+  const bud = lathe([[0, 0], [0.07 * s, 0.03 * s], [0.1 * s, 0.09 * s], [0.085 * s, 0.16 * s], [0.04 * s, 0.22 * s], [0, 0.26 * s]]);
+  bud.translate(0, y, 0);
+  return [bud, ...petals(0.03 * s, y + 0.03 * s, 6, 0.17 * s, 0.09 * s, 1.15)];
+}
+
+// ------------------------------------------------------------------ pieces
+
+function pawn(): { body: G[]; trim: G[] } {
+  const base = lotusBase(0.92);
+  const body = [
+    ...base.body,
+    lathe([[0, 0.1], [0.2, 0.1], [0.19, 0.14], [0.14, 0.2], [0.12, 0.38], [0.15, 0.42], [0.17, 0.44], [0.12, 0.47], [0, 0.47]],
+      { n: 12, amp: 0.06, y0: 0.15, y1: 0.4 }),
+    ...lotusBud(0.47, 1.05),
+  ];
+  const trim = [...base.trim, torus(0.16, 0.016, 0.435), ...pearls(0.125, 0.47, 14, 0.012)];
+  return { body, trim };
+}
+
+function rook(): { body: G[]; trim: G[] } {
+  const base = lotusBase();
+  const body: G[] = [
+    ...base.body,
+    lathe([[0, 0.1], [0.27, 0.1], [0.255, 0.16], [0.235, 0.46], [0.27, 0.49], [0, 0.49]], { n: 16, amp: 0.05, y0: 0.16, y1: 0.46 }),
+  ];
+  // Stepped gateway tiers, each with small niches.
+  let y = 0.49;
+  const tiers = [[0.42, 0.11], [0.36, 0.1], [0.3, 0.09], [0.24, 0.08]];
+  const trim: G[] = [...base.trim, torus(0.262, 0.015, 0.475)];
+  for (const [w, h] of tiers) {
+    body.push(box(w, h, w * 0.86, 0, y + h / 2, 0));
+    for (const side of [-1, 1]) {
+      trim.push(box(0.035, h * 0.55, 0.02, w * 0.25, y + h / 2, side * (w * 0.43 + 0.006)));
+      trim.push(box(0.035, h * 0.55, 0.02, -w * 0.25, y + h / 2, side * (w * 0.43 + 0.006)));
+      trim.push(box(0.02, h * 0.55, 0.035, side * (w / 2 + 0.006), y + h / 2, 0));
+    }
+    trim.push(box(w + 0.02, 0.014, w * 0.86 + 0.02, 0, y + h, 0));
+    y += h;
+  }
+  // Barrel-vaulted top with three finials.
+  const vault = new THREE.CylinderGeometry(0.09, 0.09, 0.2, 32, 1, false, 0, Math.PI);
+  vault.rotateZ(Math.PI / 2);
+  vault.rotateY(Math.PI / 2);
+  vault.translate(0, y, 0);
+  body.push(vault);
+  for (const z of [-0.07, 0, 0.07]) trim.push(...kalasha(y + 0.07 - Math.abs(z) * 0.3, 0.55).map((g) => { g.translate(0, 0, z); return g; }));
+  return { body, trim };
+}
+
+/** How much the horse's head narrows: slimmer toward the muzzle and the top of the head. */
+function horseTaper(x: number, y: number): number {
+  const c = (v: number) => Math.min(1, Math.max(0, v));
+  return 1 - 0.42 * c((x - 0.08) / 0.3) - 0.22 * c((y - 0.75) / 0.25);
+}
+
+function knight(): { body: G[]; trim: G[] } {
+  const base = lotusBase();
+  const body: G[] = [...base.body, lathe([[0, 0.1], [0.25, 0.1], [0.24, 0.2], [0, 0.2]])];
+  const s = new THREE.Shape();
+  s.moveTo(-0.2, 0);
+  s.lineTo(0.18, 0);
+  s.bezierCurveTo(0.24, 0.12, 0.2, 0.24, 0.13, 0.3);
+  s.bezierCurveTo(0.22, 0.34, 0.3, 0.38, 0.34, 0.43);
+  s.bezierCurveTo(0.39, 0.47, 0.37, 0.54, 0.31, 0.56);
+  s.bezierCurveTo(0.24, 0.6, 0.18, 0.65, 0.13, 0.7);
+  s.lineTo(0.1, 0.81);
+  s.lineTo(0.04, 0.73);
+  s.bezierCurveTo(-0.06, 0.74, -0.16, 0.66, -0.2, 0.52);
+  s.bezierCurveTo(-0.25, 0.38, -0.24, 0.18, -0.2, 0);
+  const head = new THREE.ExtrudeGeometry(s, { depth: 0.18, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.035, bevelSegments: 10, curveSegments: 40 });
+  head.translate(0, 0.2, -0.09);
+  const hp = head.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < hp.count; i++) hp.setZ(i, hp.getZ(i) * horseTaper(hp.getX(i), hp.getY(i)));
+  head.computeVertexNormals();
+  body.push(head);
+  // Nostril and jaw line
+  for (const z of [-1, 1]) body.push(sphere(0.03, 0.335, 0.73, z * 0.055, 1, 0.8, 0.6));
+  // Carved mane: scallops along the crest.
+  for (let i = 0; i < 9; i++) {
+    const t = i / 8;
+    const x = -0.215 + t * 0.2, y = 0.42 + Math.sin(t * Math.PI * 0.9) * 0.26 + t * 0.05;
+    body.push(sphere(0.045, x, y, 0, 0.8, 1, 1.9));
+  }
+  const trim: G[] = [...base.trim, torus(0.245, 0.016, 0.2)];
+  // Jewelled harness: pearl straps across the face and around the neck, on both sides.
+  for (const side of [-1, 1]) {
+    const z0 = 0.155 * side;
+    for (let i = 0; i < 7; i++) {
+      const t = i / 6, x = 0.1 + t * 0.2, y = 0.6 + Math.sin(t * Math.PI) * 0.03 - t * 0.04 + 0.2;
+      trim.push(sphere(0.016, x, y, z0 * horseTaper(x, y)));
+    }
+    for (let i = 0; i < 6; i++) {
+      const t = i / 5, x = -0.08 + t * 0.2, y = 0.58 + t * 0.06;
+      trim.push(sphere(0.017, x, y, z0 * 1.04 * horseTaper(x, y)));
+    }
+    trim.push(sphere(0.024, 0.17, 0.82, z0 * 0.92 * horseTaper(0.17, 0.82))); // eye
+  }
+  // Plume between the ears.
+  trim.push(...kalasha(0.98, 0.55).map((g) => { g.translate(0.05, 0, 0); return g; }));
+  return { body, trim };
+}
+
+function bishop(): { body: G[]; trim: G[] } {
+  // An elephant standing on a lotus throne, facing +x.
+  const base = lotusBase();
+  const body: G[] = [...base.body, lathe([[0, 0.1], [0.27, 0.1], [0.26, 0.17], [0, 0.17]])];
+  const trim: G[] = [...base.trim, torus(0.265, 0.014, 0.16)];
+  // Legs
+  for (const [x, z] of [[0.11, 0.09], [0.11, -0.09], [-0.12, 0.09], [-0.12, -0.09]]) {
+    const leg = cyl(0.055, 0.06, 0.2, 0.17);
+    leg.translate(x, 0, z);
+    body.push(leg);
+    const anklet = torus(0.062, 0.012, 0.2);
+    anklet.translate(x, 0, z);
+    trim.push(anklet);
+  }
+  // Body and head
+  body.push(sphere(1, -0.01, 0.46, 0, 0.27, 0.19, 0.19));
+  body.push(sphere(0.14, 0.22, 0.56, 0));
+  // Ears
+  for (const z of [-1, 1]) body.push(sphere(1, 0.17, 0.56, z * 0.14, 0.1, 0.13, 0.025));
+  // Trunk: a tapering curl down and forward.
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.33, 0.53, 0), new THREE.Vector3(0.39, 0.44, 0), new THREE.Vector3(0.4, 0.33, 0),
+    new THREE.Vector3(0.37, 0.25, 0), new THREE.Vector3(0.42, 0.21, 0),
+  ]);
+  const trunk = new THREE.TubeGeometry(curve, 48, 0.045, 16, false);
+  const tp = trunk.attributes.position as THREE.BufferAttribute;
+  // Taper the tube toward the tip.
+  const pts = curve.getSpacedPoints(48);
+  for (let i = 0; i < tp.count; i++) {
+    const seg = Math.min(48, Math.floor(i / 17));
+    const c = pts[seg];
+    const t = seg / 48;
+    const k = 1 - t * 0.55;
+    tp.setXYZ(i, c.x + (tp.getX(i) - c.x) * k, c.y + (tp.getY(i) - c.y) * k, c.z + (tp.getZ(i) - c.z) * k);
+  }
+  trunk.computeVertexNormals();
+  body.push(trunk);
+  // Tusks (brass)
+  for (const z of [-0.055, 0.055]) {
+    const tusk = new THREE.ConeGeometry(0.018, 0.13, 12);
+    tusk.rotateZ(-Math.PI / 2 - 0.5);
+    tusk.translate(0.37, 0.45, z);
+    trim.push(tusk);
+  }
+  // Ornamented headdress: brass plate with pearls on the forehead.
+  trim.push(sphere(1, 0.29, 0.62, 0, 0.03, 0.07, 0.07));
+  trim.push(...[-0.05, 0, 0.05].map((z) => sphere(0.016, 0.31, 0.56, z)));
+  // Saddle cloth with pearl border
+  body.push(sphere(1, -0.03, 0.55, 0, 0.17, 0.08, 0.2));
+  for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU; trim.push(sphere(0.012, -0.03 + Math.cos(a) * 0.17, 0.52, Math.sin(a) * 0.2)); }
+  // Howdah: platform, four posts and a domed canopy with a finial.
+  body.push(box(0.2, 0.05, 0.2, -0.03, 0.66, 0));
+  for (const [x, z] of [[0.06, 0.07], [0.06, -0.07], [-0.12, 0.07], [-0.12, -0.07]]) trim.push(box(0.018, 0.16, 0.018, x, 0.76, z));
+  const dome = new THREE.SphereGeometry(0.13, 32, 16, 0, TAU, 0, Math.PI / 2);
+  dome.scale(1, 0.85, 1);
+  dome.translate(-0.03, 0.84, 0);
+  body.push(dome, cyl(0.14, 0.14, 0.02, 0.83));
+  trim.push(torus(0.138, 0.01, 0.84), ...kalasha(0.94, 0.6).map((g) => { g.translate(-0.03, 0, 0); return g; }));
+  // Tail
+  const tail = new THREE.CylinderGeometry(0.008, 0.012, 0.16, 8);
+  tail.rotateZ(-0.35);
+  tail.translate(-0.29, 0.38, 0);
+  body.push(tail);
+  return { body, trim };
+}
+
+function queen(): { body: G[]; trim: G[] } {
+  const base = lotusBase();
+  const body = [
+    ...base.body,
+    lathe([[0, 0.1], [0.26, 0.1], [0.24, 0.16], [0.18, 0.4], [0.13, 0.7], [0.17, 0.74], [0.2, 0.77], [0.13, 0.8],
+      [0.15, 0.88], [0.2, 0.95], [0.16, 0.96], [0, 0.96]], { n: 16, amp: 0.06, y0: 0.18, y1: 0.7 }),
+    // Lotus crown: upright petals around a dome.
+    ...petals(0.12, 0.95, 10, 0.13, 0.08, 1.05),
+    lathe([[0, 0.94], [0.12, 0.95], [0.1, 1.01], [0.05, 1.05], [0, 1.06]]),
+    ...lotusBud(1.05, 0.7),
+  ];
+  const trim = [
+    ...base.trim,
+    torus(0.2, 0.018, 0.765), ...pearls(0.16, 0.8, 18, 0.014),
+    ...pearls(0.195, 0.955, 20, 0.013),
+    torus(0.24, 0.012, 0.15),
+  ];
+  return { body, trim };
+}
+
+function king(): { body: G[]; trim: G[] } {
+  const base = lotusBase(1.03);
+  const body: G[] = [
+    ...base.body,
+    lathe([[0, 0.1], [0.27, 0.1], [0.25, 0.16], [0.19, 0.45], [0.14, 0.8], [0.18, 0.84], [0.21, 0.87], [0.14, 0.9], [0, 0.9]],
+      { n: 16, amp: 0.06, y0: 0.18, y1: 0.8 }),
+  ];
+  // Shikhara: curved stack of octagonal tiers narrowing upward.
+  let y = 0.9;
+  const trim: G[] = [...base.trim, torus(0.21, 0.02, 0.855), ...pearls(0.165, 0.9, 18, 0.014), torus(0.25, 0.012, 0.15)];
+  const tiers = 6;
+  for (let i = 0; i < tiers; i++) {
+    const t = i / (tiers - 1);
+    const r = 0.19 - Math.pow(t, 1.4) * 0.1;
+    const h = 0.045;
+    const tier = new THREE.CylinderGeometry(r * 0.94, r, h, 8);
+    tier.rotateY(Math.PI / 8);
+    tier.translate(0, y + h / 2, 0);
+    body.push(tier);
+    if (i % 2 === 0) trim.push(...pearls(r * 0.97, y + h, 8, 0.011));
+    y += h;
+  }
+  body.push(amalaka(0.11, y + 0.03));
+  trim.push(...kalasha(y + 0.065, 0.95));
+  return { body, trim };
+}
+
+const BUILDERS: Record<PieceType, () => { body: G[]; trim: G[] }> = { p: pawn, n: knight, b: bishop, r: rook, q: queen, k: king };
+
+const merge = (parts: G[]): G => {
+  const clean = parts.map((g) => {
+    const n = g.index ? g.toNonIndexed() : g;
+    for (const name of Object.keys(n.attributes)) if (!["position", "normal", "uv"].includes(name)) n.deleteAttribute(name);
+    if (!n.attributes.normal) n.computeVertexNormals();
+    return n;
+  });
+  const m = mergeGeometries(clean, false);
+  if (!m) throw new Error("Could not build piece geometry");
+  return m;
+};
+
+const cache = new Map<PieceType, PieceGeometry>();
+
+export function pieceGeometry(type: PieceType): PieceGeometry {
+  let g = cache.get(type);
+  if (!g) {
+    const parts = BUILDERS[type]();
+    g = { body: merge(parts.body), trim: merge(parts.trim) };
+    cache.set(type, g);
+  }
+  return g;
+}
+
+// ------------------------------------------------------------------ materials (Option B: ivory, rosewood, brass)
+
+export function makeMaterials() {
+  return {
+    ivory: new THREE.MeshPhysicalMaterial({ color: 0xf2e8d2, roughness: 0.38, clearcoat: 0.5, sheen: 0.4, sheenColor: new THREE.Color(0xfff4e0) }),
+    rosewood: new THREE.MeshPhysicalMaterial({ color: 0x5b2617, roughness: 0.42, clearcoat: 0.55 }),
+    brass: new THREE.MeshPhysicalMaterial({ color: 0xb48a4a, metalness: 1, roughness: 0.3 }),
+    lightSquare: new THREE.MeshPhysicalMaterial({ color: 0xdcb98a, roughness: 0.45, clearcoat: 0.4 }),
+    darkSquare: new THREE.MeshPhysicalMaterial({ color: 0x6b3f22, roughness: 0.45, clearcoat: 0.4 }),
+    frame: new THREE.MeshPhysicalMaterial({ color: 0x4a2414, roughness: 0.4, clearcoat: 0.5 }),
+  };
+}

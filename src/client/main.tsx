@@ -1,5 +1,5 @@
 import { render } from "preact";
-import { useMemo } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { Api } from "./api";
 import { AdminPage } from "./Admin";
 import { ChessPage } from "./Chess";
@@ -10,6 +10,15 @@ import { HomePage } from "./Home";
 import { registerServiceWorker } from "./push";
 import "./styles.css";
 
+/** Loads the 3D offline chess module only when it's opened (it includes the 3D engine). */
+function OfflineChessRoute() {
+  const [Comp, setComp] = useState<null | ((p: { backHref: string | null }) => preact.JSX.Element)>(null);
+  useEffect(() => { import("./offline/OfflineChess").then((m) => setComp(() => m.OfflineChess)); }, []);
+  let back: string | null = null;
+  try { back = localStorage.getItem("swb-home"); } catch { /* ignore */ }
+  return Comp ? <Comp backHref={back} /> : <div class="page"><p class="muted center">Loading chess...</p></div>;
+}
+
 function App() {
   const path = location.pathname;
   const m = /^\/p\/([\w-]+)(?:\/(g|c|go|sea)\/([\w-]+))?\/?$/.exec(path);
@@ -17,6 +26,7 @@ function App() {
   const api = useMemo(() => (token ? new Api(token) : null), [token]);
 
   if (path.startsWith("/admin")) return <AdminPage />;
+  if (path.startsWith("/offline-chess")) return <OfflineChessRoute />;
   if (api && token && m?.[2] === "c") return <ChessPage api={api} token={token} gameId={m[3]} />;
   if (api && token && m?.[2] === "sea") return <SeaPage api={api} token={token} gameId={m[3]} />;
   if (api && token && m?.[2] === "go") return <GoPage api={api} token={token} gameId={m[3]} />;
