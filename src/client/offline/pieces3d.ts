@@ -305,68 +305,108 @@ function knight(): { body: G[]; trim: G[] } {
 }
 
 function bishop(): { body: G[]; trim: G[] } {
-  // An elephant standing on a lotus throne, facing +x.
+  // A ceremonial elephant on a fluted pedestal, facing +x: slim, tall and richly dressed.
   const base = lotusBase();
-  const body: G[] = [...base.body, lathe([[0, 0.1], [0.27, 0.1], [0.26, 0.17], [0, 0.17]])];
-  const trim: G[] = [...base.trim, torus(0.265, 0.014, 0.16)];
-  // Legs
-  for (const [x, z] of [[0.11, 0.09], [0.11, -0.09], [-0.12, 0.09], [-0.12, -0.09]]) {
-    const leg = cyl(0.055, 0.06, 0.2, 0.17);
-    leg.translate(x, 0, z);
-    body.push(leg);
-    const anklet = torus(0.062, 0.012, 0.2);
-    anklet.translate(x, 0, z);
-    trim.push(anklet);
+  const P = 0.3; // top of the pedestal
+  const body: G[] = [
+    ...base.body,
+    lathe([[0, 0.1], [0.24, 0.1], [0.22, 0.14], [0.17, 0.17], [0.15, 0.26], [0.2, 0.28], [0.21, P], [0, P]],
+      { n: 14, amp: 0.07, y0: 0.15, y1: 0.27 }),
+  ];
+  const trim: G[] = [...base.trim, torus(0.205, 0.012, P - 0.012), ...pearls(0.165, 0.17, 16, 0.011)];
+  const at = (g: G, x: number, y: number, z: number) => { g.translate(x, y, z); return g; };
+
+  // Legs with anklets and toenails
+  for (const [x, z] of [[0.085, 0.055], [0.085, -0.055], [-0.1, 0.055], [-0.1, -0.055]]) {
+    body.push(at(cyl(0.04, 0.046, 0.21, P), x, 0, z));
+    trim.push(at(torus(0.048, 0.01, P + 0.035), x, 0, z), at(torus(0.044, 0.008, P + 0.06), x, 0, z));
+    for (const dz of [-0.022, 0, 0.022]) trim.push(sphere(0.009, x + 0.04, P + 0.012, z + dz));
   }
-  // Body and head
-  body.push(sphere(1, -0.01, 0.46, 0, 0.27, 0.19, 0.19));
-  body.push(sphere(0.14, 0.22, 0.56, 0));
-  // Ears
-  for (const z of [-1, 1]) body.push(sphere(1, 0.17, 0.56, z * 0.14, 0.1, 0.13, 0.025));
-  // Trunk: a tapering curl down and forward.
-  const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.33, 0.53, 0), new THREE.Vector3(0.39, 0.44, 0), new THREE.Vector3(0.4, 0.33, 0),
-    new THREE.Vector3(0.37, 0.25, 0), new THREE.Vector3(0.42, 0.21, 0),
+
+  // Body: slim and high
+  body.push(sphere(1, -0.01, 0.6, 0, 0.2, 0.135, 0.12));
+  // Head, domed forehead and cheeks
+  body.push(sphere(0.095, 0.165, 0.67, 0, 1, 1.12, 0.85));
+  body.push(sphere(0.055, 0.19, 0.765, 0, 1.1, 0.9, 1.1));
+  // Fan-shaped ears swept back against the head, edged with pearls
+  for (const z of [-1, 1]) {
+    const ear = new THREE.SphereGeometry(1, 24, 16);
+    ear.scale(0.068, 0.098, 0.018);
+    ear.translate(-0.02, -0.01, 0);           // hinge near the front edge
+    ear.rotateY(z * 0.42);
+    body.push(at(ear, 0.14, 0.665, z * 0.088));
+    for (let i = 0; i < 9; i++) {
+      const a = -Math.PI * 0.2 + (i / 8) * Math.PI * 1.25;          // around the back and bottom of the ear
+      const lx = -0.02 - Math.cos(a) * 0.066, ly = -0.01 - Math.sin(a) * 0.095;
+      const g = sphere(0.008, lx, ly, z * 0.014);
+      g.rotateY(z * 0.42);
+      trim.push(at(g, 0.14, 0.665, z * 0.088));
+    }
+    trim.push(sphere(0.013, 0.215, 0.7, z * 0.07));                   // eye
+  }
+  // Trunk: curling down then raised forward, tapering, with brass bands
+  const trunkPath = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.235, 0.7, 0), new THREE.Vector3(0.29, 0.6, 0), new THREE.Vector3(0.305, 0.48, 0),
+    new THREE.Vector3(0.33, 0.39, 0), new THREE.Vector3(0.38, 0.38, 0), new THREE.Vector3(0.41, 0.44, 0),
   ]);
-  const trunk = new THREE.TubeGeometry(curve, 48, 0.045, 16, false);
+  const trunk = new THREE.TubeGeometry(trunkPath, 64, 0.04, 16, false);
   const tp = trunk.attributes.position as THREE.BufferAttribute;
-  // Taper the tube toward the tip.
-  const pts = curve.getSpacedPoints(48);
+  const centres = trunkPath.getSpacedPoints(64);
   for (let i = 0; i < tp.count; i++) {
-    const seg = Math.min(48, Math.floor(i / 17));
-    const c = pts[seg];
-    const t = seg / 48;
-    const k = 1 - t * 0.55;
+    const seg = Math.min(64, Math.floor(i / 17));
+    const c = centres[seg], k = 1 - (seg / 64) * 0.6;
     tp.setXYZ(i, c.x + (tp.getX(i) - c.x) * k, c.y + (tp.getY(i) - c.y) * k, c.z + (tp.getZ(i) - c.z) * k);
   }
   trunk.computeVertexNormals();
   body.push(trunk);
-  // Tusks (brass)
-  for (const z of [-0.055, 0.055]) {
-    const tusk = new THREE.ConeGeometry(0.018, 0.13, 12);
-    tusk.rotateZ(-Math.PI / 2 - 0.5);
-    tusk.translate(0.37, 0.45, z);
-    trim.push(tusk);
+  for (const t of [0.22, 0.38, 0.54, 0.7]) {
+    const p = trunkPath.getPointAt(t), tan = trunkPath.getTangentAt(t);
+    const band = new THREE.TorusGeometry(0.04 * (1 - t * 0.6) + 0.004, 0.006, 8, 28);
+    band.lookAt(tan);
+    trim.push(at(band, p.x, p.y, p.z));
   }
-  // Ornamented headdress: brass plate with pearls on the forehead.
-  trim.push(sphere(1, 0.29, 0.62, 0, 0.03, 0.07, 0.07));
-  trim.push(...[-0.05, 0, 0.05].map((z) => sphere(0.016, 0.31, 0.56, z)));
-  // Saddle cloth with pearl border
-  body.push(sphere(1, -0.03, 0.55, 0, 0.17, 0.08, 0.2));
-  for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU; trim.push(sphere(0.012, -0.03 + Math.cos(a) * 0.17, 0.52, Math.sin(a) * 0.2)); }
-  // Howdah: platform, four posts and a domed canopy with a finial.
-  body.push(box(0.2, 0.05, 0.2, -0.03, 0.66, 0));
-  for (const [x, z] of [[0.06, 0.07], [0.06, -0.07], [-0.12, 0.07], [-0.12, -0.07]]) trim.push(box(0.018, 0.16, 0.018, x, 0.76, z));
-  const dome = new THREE.SphereGeometry(0.13, 32, 16, 0, TAU, 0, Math.PI / 2);
-  dome.scale(1, 0.85, 1);
-  dome.translate(-0.03, 0.84, 0);
-  body.push(dome, cyl(0.14, 0.14, 0.02, 0.83));
-  trim.push(torus(0.138, 0.01, 0.84), ...kalasha(0.94, 0.6).map((g) => { g.translate(-0.03, 0, 0); return g; }));
-  // Tail
-  const tail = new THREE.CylinderGeometry(0.008, 0.012, 0.16, 8);
-  tail.rotateZ(-0.35);
-  tail.translate(-0.29, 0.38, 0);
-  body.push(tail);
+  // Curved brass tusks
+  for (const z of [-1, 1]) {
+    trim.push(strap([[0.235, 0.63, z * 0.045], [0.28, 0.585, z * 0.058], [0.315, 0.59, z * 0.062]], 0.012));
+  }
+  // Jewelled forehead ornament with a hanging pearl chain
+  trim.push(sphere(1, 0.255, 0.75, 0, 0.012, 0.075, 0.055));
+  trim.push(sphere(0.016, 0.262, 0.79, 0));
+  for (let i = 0; i < 5; i++) trim.push(sphere(0.009, 0.268 + i * 0.004, 0.71 - i * 0.022, 0));
+
+  // Ceremonial blanket: border, scalloped pearl fringe and a side medallion
+  body.push(sphere(1, -0.03, 0.635, 0, 0.165, 0.11, 0.132));
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * TAU;
+    const x = -0.03 + Math.cos(a) * 0.16, z = Math.sin(a) * 0.128;
+    trim.push(sphere(0.008, x, 0.575, z));
+    if (i % 2 === 0) trim.push(sphere(0.011, x * 1.02, 0.555 - 0.012, z * 1.03)); // scallop drops
+  }
+  for (const z of [-1, 1]) {
+    const med = new THREE.CylinderGeometry(0.035, 0.035, 0.008, 24);
+    med.rotateX(Math.PI / 2);
+    trim.push(at(med, -0.03, 0.625, z * 0.133));
+    trim.push(...pearls(0.0001, 0, 1, 0.012).map((g) => at(g, -0.03, 0.625, z * 0.14)));
+  }
+
+  // Howdah: railed seat, four pillars and a lotus dome with a finial
+  body.push(box(0.17, 0.03, 0.15, -0.03, 0.75, 0));
+  for (const [x, z] of [[0.05, 0.065], [0.05, -0.065], [-0.11, 0.065], [-0.11, -0.065]]) {
+    trim.push(box(0.012, 0.15, 0.012, x, 0.84, z));
+    trim.push(sphere(0.012, x, 0.775, z));
+  }
+  for (const z of [-0.065, 0.065]) trim.push(box(0.17, 0.008, 0.008, -0.03, 0.79, z));
+  for (const x of [0.05, -0.11]) trim.push(box(0.008, 0.008, 0.14, x, 0.79, 0));
+  body.push(cyl(0.11, 0.11, 0.02, 0.915).translate(-0.03, 0, 0));
+  const dome = new THREE.SphereGeometry(0.095, 32, 16, 0, TAU, 0, Math.PI / 2);
+  dome.scale(1, 1.15, 1);
+  body.push(at(dome, -0.03, 0.935, 0));
+  body.push(...petals(0.05, 0.935, 10, 0.07, 0.05, 0.55).map((g) => at(g, -0.03, 0, 0)));
+  trim.push(at(torus(0.108, 0.008, 0.935), -0.03, 0, 0), ...kalasha(1.04, 0.6).map((g) => at(g, -0.03, 0, 0)));
+
+  // Tail with a tuft
+  trim.push(strap([[-0.2, 0.62, 0], [-0.225, 0.54, 0], [-0.23, 0.46, 0]], 0.007));
+  body.push(sphere(0.02, -0.23, 0.45, 0, 0.8, 1.4, 0.8));
   return { body, trim };
 }
 

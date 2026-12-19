@@ -20,6 +20,7 @@ export interface Board3DProps {
 
 const FILES = "abcdefgh";
 const PIECE_SCALE = 1.08;
+const PIECE_STRETCH = 1.2; // taller, slender proportions
 const sqPos = (sq: string) => new THREE.Vector3(FILES.indexOf(sq[0]) - 3.5, 0, 4.5 - Number(sq[1]));
 const CAMERA: Record<ViewPreset, THREE.Vector3> = {
   side: new THREE.Vector3(12.2, 9.2, 0.001), // White on the left, Black on the right
@@ -222,7 +223,7 @@ export function Board3D(props: Board3DProps) {
       const trim = new THREE.Mesh(geo.trim, r.mats.brass);
       trim.castShadow = true;
       g.add(body, trim);
-      g.scale.setScalar(PIECE_SCALE);
+      g.scale.set(PIECE_SCALE, PIECE_SCALE * PIECE_STRETCH, PIECE_SCALE);
       g.rotation.y = color === "w" ? Math.PI / 2 : -Math.PI / 2;
       g.userData = { square: sq, type, color };
       g.position.copy(sqPos(sq));
