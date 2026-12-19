@@ -178,56 +178,116 @@ function rook(): { body: G[]; trim: G[] } {
   return { body, trim };
 }
 
-/** How much the horse's head narrows: slimmer toward the muzzle and the top of the head. */
-function horseTaper(x: number, y: number): number {
-  const c = (v: number) => Math.min(1, Math.max(0, v));
-  return 1 - 0.42 * c((x - 0.08) / 0.3) - 0.22 * c((y - 0.75) / 0.25);
+/** Extrudes a side-profile shape (x forward, y up) to a given thickness, centred on z = 0. */
+function profile(shape: THREE.Shape, depth: number, bevel: number): G {
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelSegments: 10, curveSegments: 48,
+  });
+  g.translate(0, 0, -depth / 2);
+  return g;
 }
 
+/** Narrows an extruded part along z using a function of (x, y), for a sculpted rather than slab-like form. */
+function taperZ(g: G, k: (x: number, y: number) => number): G {
+  const p = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) * k(p.getX(i), p.getY(i)));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** A thin brass strap following a curve. */
+function strap(points: [number, number, number][], r = 0.011): G {
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(([x, y, z]) => new THREE.Vector3(x, y, z))), 32, r, 8, false);
+}
+
+/**
+ * Stylised Indian horse: arched neck, slim head with cheeks and a rounded muzzle,
+ * carved flame-like mane, brass bridle, jewelled necklace and a curved plume (kalgi).
+ * Built facing +x on a lotus throne; heights are measured from the pedestal top.
+ */
 function knight(): { body: G[]; trim: G[] } {
   const base = lotusBase();
-  const body: G[] = [...base.body, lathe([[0, 0.1], [0.25, 0.1], [0.24, 0.2], [0, 0.2]])];
-  const s = new THREE.Shape();
-  s.moveTo(-0.2, 0);
-  s.lineTo(0.18, 0);
-  s.bezierCurveTo(0.24, 0.12, 0.2, 0.24, 0.13, 0.3);
-  s.bezierCurveTo(0.22, 0.34, 0.3, 0.38, 0.34, 0.43);
-  s.bezierCurveTo(0.39, 0.47, 0.37, 0.54, 0.31, 0.56);
-  s.bezierCurveTo(0.24, 0.6, 0.18, 0.65, 0.13, 0.7);
-  s.lineTo(0.1, 0.81);
-  s.lineTo(0.04, 0.73);
-  s.bezierCurveTo(-0.06, 0.74, -0.16, 0.66, -0.2, 0.52);
-  s.bezierCurveTo(-0.25, 0.38, -0.24, 0.18, -0.2, 0);
-  const head = new THREE.ExtrudeGeometry(s, { depth: 0.18, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.035, bevelSegments: 10, curveSegments: 40 });
-  head.translate(0, 0.2, -0.09);
-  const hp = head.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < hp.count; i++) hp.setZ(i, hp.getZ(i) * horseTaper(hp.getX(i), hp.getY(i)));
-  head.computeVertexNormals();
-  body.push(head);
-  // Nostril and jaw line
-  for (const z of [-1, 1]) body.push(sphere(0.03, 0.335, 0.73, z * 0.055, 1, 0.8, 0.6));
-  // Carved mane: scallops along the crest.
-  for (let i = 0; i < 9; i++) {
-    const t = i / 8;
-    const x = -0.215 + t * 0.2, y = 0.42 + Math.sin(t * Math.PI * 0.9) * 0.26 + t * 0.05;
-    body.push(sphere(0.045, x, y, 0, 0.8, 1, 1.9));
+  const Y = 0.2; // pedestal top
+  const body: G[] = [...base.body, lathe([[0, 0.1], [0.25, 0.1], [0.24, 0.17], [0.2, 0.2], [0, 0.2]])];
+  const trim: G[] = [...base.trim, torus(0.245, 0.016, 0.17)];
+  const up = (g: G) => { g.translate(0, Y, 0); return g; };
+  const clamp = (v: number) => Math.min(1, Math.max(0, v));
+
+  // Neck: arching from the chest up to the poll.
+  const neck = new THREE.Shape();
+  neck.moveTo(-0.15, 0);
+  neck.lineTo(0.14, 0);
+  neck.bezierCurveTo(0.18, 0.12, 0.14, 0.25, 0.1, 0.36);
+  neck.lineTo(0.02, 0.5);
+  neck.lineTo(-0.08, 0.62);
+  neck.bezierCurveTo(-0.17, 0.52, -0.21, 0.3, -0.19, 0.15);
+  neck.bezierCurveTo(-0.18, 0.07, -0.16, 0.03, -0.15, 0);
+  body.push(up(taperZ(profile(neck, 0.19, 0.05), (_x, y) => 1 - 0.4 * clamp(y / 0.62))));
+
+  // Head: angled down, with a deep rounded jowl behind the jaw and a straight forehead.
+  const head = new THREE.Shape();
+  head.moveTo(-0.06, 0.66);                                   // poll
+  head.bezierCurveTo(0.1, 0.66, 0.24, 0.56, 0.33, 0.47);      // forehead and nose
+  head.bezierCurveTo(0.37, 0.44, 0.37, 0.37, 0.32, 0.35);     // muzzle front to chin
+  head.bezierCurveTo(0.24, 0.35, 0.15, 0.37, 0.1, 0.38);      // lower jaw
+  head.bezierCurveTo(0.0, 0.36, -0.08, 0.44, -0.07, 0.55);    // jowl
+  head.lineTo(-0.06, 0.66);
+  const headK = (x: number) => 1 - 0.38 * clamp((x - 0.05) / 0.3);
+  body.push(up(taperZ(profile(head, 0.16, 0.035), headK)));
+  const halfW = (x: number) => 0.08 * headK(x) + 0.035;     // half-width of the head at x
+
+  for (const z of [-1, 1]) {
+    body.push(up(sphere(0.1, 0.02, 0.47, z * (halfW(0.02) - 0.045), 1.1, 1, 0.5)));  // jowl/cheek
+    body.push(up(sphere(0.024, 0.345, 0.415, z * (halfW(0.34) - 0.005), 1, 0.85, 0.8))); // nostril flare
+    body.push(up(sphere(0.022, 0.13, 0.585, z * (halfW(0.13) - 0.004), 1.4, 0.5, 0.6))); // brow ridge
+    const ear = new THREE.ConeGeometry(0.04, 0.14, 16);
+    ear.scale(1, 1, 0.6);
+    ear.rotateZ(0.3);
+    ear.rotateX(z * 0.2);
+    ear.translate(-0.03, 0.72, z * 0.045);
+    body.push(up(ear));
   }
-  const trim: G[] = [...base.trim, torus(0.245, 0.016, 0.2)];
-  // Jewelled harness: pearl straps across the face and around the neck, on both sides.
-  for (const side of [-1, 1]) {
-    const z0 = 0.155 * side;
-    for (let i = 0; i < 7; i++) {
-      const t = i / 6, x = 0.1 + t * 0.2, y = 0.6 + Math.sin(t * Math.PI) * 0.03 - t * 0.04 + 0.2;
-      trim.push(sphere(0.016, x, y, z0 * horseTaper(x, y)));
-    }
-    for (let i = 0; i < 6; i++) {
-      const t = i / 5, x = -0.08 + t * 0.2, y = 0.58 + t * 0.06;
-      trim.push(sphere(0.017, x, y, z0 * 1.04 * horseTaper(x, y)));
-    }
-    trim.push(sphere(0.024, 0.17, 0.82, z0 * 0.92 * horseTaper(0.17, 0.82))); // eye
+  body.push(up(sphere(0.05, 0.05, 0.665, 0, 1.5, 0.5, 0.75)));    // forelock
+
+  // Mane: carved, flame-like locks along the crest, alternating sides.
+  const crest = new THREE.CubicBezierCurve(V(-0.08, 0.63), V(-0.17, 0.53), V(-0.215, 0.3), V(-0.195, 0.14));
+  const locks = 10;
+  for (let i = 0; i < locks; i++) {
+    const t = i / (locks - 1);
+    const pt = crest.getPoint(t);
+    const tan = crest.getTangent(t);
+    const g = new THREE.SphereGeometry(1, 18, 12);
+    g.scale(0.032, 0.075, 0.034);
+    g.rotateZ(Math.atan2(tan.y, tan.x) + Math.PI / 2 + 0.6); // sweep back like flames
+    g.translate(pt.x - 0.02, pt.y, (i % 2 ? 1 : -1) * 0.03);
+    body.push(up(g));
   }
-  // Plume between the ears.
-  trim.push(...kalasha(0.98, 0.55).map((g) => { g.translate(0.05, 0, 0); return g; }));
+
+  // Brass bridle: noseband, cheek straps and a brow band, sitting on the surface.
+  const nose = new THREE.TorusGeometry(1, 0.11, 10, 48);
+  nose.rotateY(Math.PI / 2);
+  nose.scale(0.14, 0.075, halfW(0.27) + 0.006); // thin strap, not a cuff
+  nose.translate(0.27, 0.45, 0);
+  trim.push(up(nose));
+  for (const z of [-1, 1]) {
+    const w = (x: number) => z * (halfW(x) + 0.008);
+    trim.push(up(strap([[-0.02, 0.64, w(-0.02)], [0.06, 0.55, w(0.06)], [0.16, 0.48, w(0.16)], [0.27, 0.45, w(0.27)]])));
+    trim.push(up(sphere(0.022, 0.15, 0.555, w(0.15) - z * 0.006)));     // eye
+    trim.push(up(sphere(0.02, 0.06, 0.55, w(0.06) + z * 0.006)));      // rosette
+  }
+  trim.push(up(strap([[0.0, 0.66, -halfW(0) - 0.006], [0.03, 0.69, 0], [0.0, 0.66, halfW(0) + 0.006]], 0.011)));
+
+  // Plume (kalgi): a jewelled mount with a feather curving back.
+  trim.push(up(sphere(0.026, -0.01, 0.705, 0)));
+  trim.push(up(strap([[-0.01, 0.7, 0], [-0.03, 0.78, 0], [-0.08, 0.83, 0], [-0.14, 0.84, 0]], 0.019)));
+  trim.push(up(sphere(1, -0.15, 0.84, 0, 0.035, 0.022, 0.022)));
+
+  // Jewelled necklace around the base of the neck, with a pendant on the chest.
+  for (let i = 0; i < 26; i++) {
+    const a = (i / 26) * TAU;
+    trim.push(up(sphere(0.016, Math.cos(a) * 0.2, 0.06 + Math.max(0, Math.cos(a)) * 0.06, Math.sin(a) * 0.165)));
+  }
+  trim.push(up(sphere(0.032, 0.215, 0.09, 0, 0.7, 1.1, 1)));
   return { body, trim };
 }
 
@@ -409,6 +469,38 @@ function woodTexture(base: string, grain: string, seed: number): THREE.CanvasTex
   return t;
 }
 
+/**
+ * Adds turned-wood grain to a material: growth rings around the piece's vertical axis plus
+ * fine streaks, computed from each piece's own shape so it flows across every carved part.
+ */
+function withGrain(m: THREE.MeshPhysicalMaterial): THREE.MeshPhysicalMaterial {
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vGrainPos;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGrainPos = position;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+varying vec3 vGrainPos;
+float gHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+float gNoise(vec3 p) {
+  vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(gHash(i), gHash(i + vec3(1,0,0)), f.x), mix(gHash(i + vec3(0,1,0)), gHash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(gHash(i + vec3(0,0,1)), gHash(i + vec3(1,0,1)), f.x), mix(gHash(i + vec3(0,1,1)), gHash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+{
+  vec3 gp = vGrainPos;
+  float rings = length(gp.xz) * 26.0 + gNoise(gp * vec3(5.0, 1.6, 5.0)) * 3.0 + gp.y * 1.2;
+  float ring = smoothstep(0.55, 1.0, abs(sin(rings * 3.14159)));
+  float streak = gNoise(vec3(gp.x * 40.0, gp.y * 3.0, gp.z * 40.0));
+  float shade = 1.0 - 0.17 * ring - 0.1 * smoothstep(0.55, 0.95, streak);
+  diffuseColor.rgb *= shade;
+}`);
+  };
+  m.customProgramCacheKey = () => "rosewood-grain";
+  return m;
+}
+
 export function makeMaterials() {
   const wood = (base: string, grain: string, seed: number, roughness: number) =>
     new THREE.MeshStandardMaterial({ map: woodTexture(base, grain, seed), roughness, metalness: 0 });
@@ -421,7 +513,7 @@ export function makeMaterials() {
       color: 0xd8c39a, roughness: 0.6, specularIntensity: 0.45, clearcoat: 0.08, clearcoatRoughness: 0.6,
       sheen: 0.25, sheenColor: new THREE.Color(0xf6e3bd),
     }),
-    rosewood: new THREE.MeshPhysicalMaterial({ color: 0x4a1c0e, roughness: 0.58, specularIntensity: 0.5, clearcoat: 0.12, clearcoatRoughness: 0.5 }),
+    rosewood: withGrain(new THREE.MeshPhysicalMaterial({ color: 0x4a1c0e, roughness: 0.58, specularIntensity: 0.5, clearcoat: 0.12, clearcoatRoughness: 0.5 })),
     brass: new THREE.MeshPhysicalMaterial({ color: 0xb08a4e, metalness: 1, roughness: 0.42 }),
     lightSquare: lightSquares[0],
     darkSquare: darkSquares[0],
