@@ -213,53 +213,66 @@ function knight(): { body: G[]; trim: G[] } {
   const up = (g: G) => { g.translate(0, Y, 0); return g; };
   const clamp = (v: number) => Math.min(1, Math.max(0, v));
 
-  // Neck: arching from the chest up to the poll.
+  // Neck: slim and muscular, arching from the chest up to the poll.
   const neck = new THREE.Shape();
-  neck.moveTo(-0.15, 0);
-  neck.lineTo(0.14, 0);
-  neck.bezierCurveTo(0.18, 0.12, 0.14, 0.25, 0.1, 0.36);
-  neck.lineTo(0.02, 0.5);
-  neck.lineTo(-0.08, 0.62);
-  neck.bezierCurveTo(-0.17, 0.52, -0.21, 0.3, -0.19, 0.15);
-  neck.bezierCurveTo(-0.18, 0.07, -0.16, 0.03, -0.15, 0);
-  body.push(up(taperZ(profile(neck, 0.19, 0.05), (_x, y) => 1 - 0.4 * clamp(y / 0.62))));
+  neck.moveTo(-0.13, 0);
+  neck.lineTo(0.12, 0);
+  neck.bezierCurveTo(0.16, 0.12, 0.12, 0.25, 0.08, 0.36);
+  neck.lineTo(0.0, 0.5);
+  neck.lineTo(-0.08, 0.63);
+  neck.bezierCurveTo(-0.15, 0.53, -0.19, 0.3, -0.17, 0.15);
+  neck.bezierCurveTo(-0.16, 0.07, -0.14, 0.03, -0.13, 0);
+  body.push(up(taperZ(profile(neck, 0.14, 0.045), (_x, y) => 1 - 0.42 * clamp(y / 0.63))));
 
-  // Head: angled down, with a deep rounded jowl behind the jaw and a straight forehead.
+  // Head: lowered and thrust forward, with an open, snarling mouth.
   const head = new THREE.Shape();
-  head.moveTo(-0.06, 0.66);                                   // poll
-  head.bezierCurveTo(0.1, 0.66, 0.24, 0.56, 0.33, 0.47);      // forehead and nose
-  head.bezierCurveTo(0.37, 0.44, 0.37, 0.37, 0.32, 0.35);     // muzzle front to chin
-  head.bezierCurveTo(0.24, 0.35, 0.15, 0.37, 0.1, 0.38);      // lower jaw
-  head.bezierCurveTo(0.0, 0.36, -0.08, 0.44, -0.07, 0.55);    // jowl
-  head.lineTo(-0.06, 0.66);
-  const headK = (x: number) => 1 - 0.38 * clamp((x - 0.05) / 0.3);
-  body.push(up(taperZ(profile(head, 0.16, 0.035), headK)));
-  const halfW = (x: number) => 0.08 * headK(x) + 0.035;     // half-width of the head at x
+  head.moveTo(-0.07, 0.67);                                   // poll
+  head.bezierCurveTo(0.08, 0.66, 0.22, 0.54, 0.33, 0.43);     // forehead and nose, sloping down
+  head.bezierCurveTo(0.37, 0.4, 0.38, 0.36, 0.35, 0.34);      // upper lip
+  head.lineTo(0.22, 0.355);                                   // into the open mouth
+  head.lineTo(0.31, 0.3);                                     // lower jaw, dropped open
+  head.bezierCurveTo(0.27, 0.27, 0.17, 0.31, 0.1, 0.35);      // underside of the jaw
+  head.bezierCurveTo(0.0, 0.35, -0.08, 0.44, -0.08, 0.56);    // jowl
+  head.lineTo(-0.07, 0.67);
+  const headK = (x: number) => 1 - 0.4 * clamp((x - 0.05) / 0.3);
+  body.push(up(taperZ(profile(head, 0.12, 0.03), headK)));
+  const halfW = (x: number) => 0.06 * headK(x) + 0.03;      // half-width of the head at x
 
   for (const z of [-1, 1]) {
-    body.push(up(sphere(0.1, 0.02, 0.47, z * (halfW(0.02) - 0.045), 1.1, 1, 0.5)));  // jowl/cheek
-    body.push(up(sphere(0.024, 0.345, 0.415, z * (halfW(0.34) - 0.005), 1, 0.85, 0.8))); // nostril flare
-    body.push(up(sphere(0.022, 0.13, 0.585, z * (halfW(0.13) - 0.004), 1.4, 0.5, 0.6))); // brow ridge
-    const ear = new THREE.ConeGeometry(0.04, 0.14, 16);
-    ear.scale(1, 1, 0.6);
-    ear.rotateZ(0.3);
-    ear.rotateX(z * 0.2);
-    ear.translate(-0.03, 0.72, z * 0.045);
+    const side = (x: number, d = 0) => z * (halfW(x) + d);
+    body.push(up(sphere(0.085, 0.01, 0.46, side(0.01, -0.04), 1.1, 1, 0.45)));     // jowl/cheek
+    body.push(up(sphere(0.03, 0.34, 0.395, side(0.34, -0.006), 1.1, 0.9, 0.8)));   // flared nostril
+    // Angry brow: a ridge slanting down toward the nose, over the eye.
+    const brow = new THREE.SphereGeometry(1, 16, 10);
+    brow.scale(0.05, 0.014, 0.02);
+    brow.rotateZ(-0.45);
+    brow.translate(0.13, 0.575, side(0.13, -0.002));
+    body.push(up(brow));
+    // Muscle line down the side of the neck.
+    body.push(up(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.02, 0.56, z * 0.055), new THREE.Vector3(0.0, 0.4, z * 0.075), new THREE.Vector3(0.06, 0.18, z * 0.095),
+    ]), 24, 0.012, 8, false)));
+    // Ears pinned back.
+    const ear = new THREE.ConeGeometry(0.032, 0.14, 14);
+    ear.scale(1, 1, 0.55);
+    ear.rotateZ(0.95);
+    ear.rotateX(z * 0.25);
+    ear.translate(-0.08, 0.7, z * 0.04);
     body.push(up(ear));
   }
-  body.push(up(sphere(0.05, 0.05, 0.665, 0, 1.5, 0.5, 0.75)));    // forelock
+  body.push(up(sphere(0.045, 0.03, 0.665, 0, 1.6, 0.45, 0.65)));   // forelock
 
-  // Mane: carved, flame-like locks along the crest, alternating sides.
-  const crest = new THREE.CubicBezierCurve(V(-0.08, 0.63), V(-0.17, 0.53), V(-0.215, 0.3), V(-0.195, 0.14));
-  const locks = 10;
+  // Mane: sharp, flame-like spikes swept back along the crest.
+  const crest = new THREE.CubicBezierCurve(V(-0.08, 0.64), V(-0.15, 0.54), V(-0.195, 0.3), V(-0.175, 0.14));
+  const locks = 11;
   for (let i = 0; i < locks; i++) {
     const t = i / (locks - 1);
     const pt = crest.getPoint(t);
     const tan = crest.getTangent(t);
-    const g = new THREE.SphereGeometry(1, 18, 12);
-    g.scale(0.032, 0.075, 0.034);
-    g.rotateZ(Math.atan2(tan.y, tan.x) + Math.PI / 2 + 0.6); // sweep back like flames
-    g.translate(pt.x - 0.02, pt.y, (i % 2 ? 1 : -1) * 0.03);
+    const g = new THREE.ConeGeometry(0.026, 0.12 - t * 0.03, 10);
+    g.scale(1, 1, 0.7);
+    g.rotateZ(Math.atan2(tan.y, tan.x) + Math.PI / 2 + 0.75);
+    g.translate(pt.x - 0.035, pt.y + 0.01, (i % 2 ? 1 : -1) * 0.022);
     body.push(up(g));
   }
 
@@ -267,13 +280,13 @@ function knight(): { body: G[]; trim: G[] } {
   const nose = new THREE.TorusGeometry(1, 0.11, 10, 48);
   nose.rotateY(Math.PI / 2);
   nose.scale(0.14, 0.075, halfW(0.27) + 0.006); // thin strap, not a cuff
-  nose.translate(0.27, 0.45, 0);
+  nose.translate(0.27, 0.42, 0);
   trim.push(up(nose));
   for (const z of [-1, 1]) {
     const w = (x: number) => z * (halfW(x) + 0.008);
-    trim.push(up(strap([[-0.02, 0.64, w(-0.02)], [0.06, 0.55, w(0.06)], [0.16, 0.48, w(0.16)], [0.27, 0.45, w(0.27)]])));
-    trim.push(up(sphere(0.022, 0.15, 0.555, w(0.15) - z * 0.006)));     // eye
-    trim.push(up(sphere(0.02, 0.06, 0.55, w(0.06) + z * 0.006)));      // rosette
+    trim.push(up(strap([[-0.03, 0.64, w(-0.03)], [0.05, 0.54, w(0.05)], [0.16, 0.46, w(0.16)], [0.27, 0.42, w(0.27)]])));
+    trim.push(up(sphere(0.018, 0.145, 0.545, w(0.145) - z * 0.008)));    // eye, set under the brow
+    trim.push(up(sphere(0.019, 0.05, 0.54, w(0.05) + z * 0.006)));      // rosette
   }
   trim.push(up(strap([[0.0, 0.66, -halfW(0) - 0.006], [0.03, 0.69, 0], [0.0, 0.66, halfW(0) + 0.006]], 0.011)));
 
@@ -285,9 +298,9 @@ function knight(): { body: G[]; trim: G[] } {
   // Jewelled necklace around the base of the neck, with a pendant on the chest.
   for (let i = 0; i < 26; i++) {
     const a = (i / 26) * TAU;
-    trim.push(up(sphere(0.016, Math.cos(a) * 0.2, 0.06 + Math.max(0, Math.cos(a)) * 0.06, Math.sin(a) * 0.165)));
+    trim.push(up(sphere(0.015, Math.cos(a) * 0.17, 0.06 + Math.max(0, Math.cos(a)) * 0.06, Math.sin(a) * 0.13)));
   }
-  trim.push(up(sphere(0.032, 0.215, 0.09, 0, 0.7, 1.1, 1)));
+  trim.push(up(sphere(0.03, 0.185, 0.09, 0, 0.7, 1.1, 1)));
   return { body, trim };
 }
 
@@ -473,6 +486,24 @@ function woodTexture(base: string, grain: string, seed: number): THREE.CanvasTex
  * Adds turned-wood grain to a material: growth rings around the piece's vertical axis plus
  * fine streaks, computed from each piece's own shape so it flows across every carved part.
  */
+/** Darkens surfaces as they turn away from the viewer, so carved outlines read clearly. */
+const EDGE_GLSL = (strength: number) => `
+{
+  float facing = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
+  outgoingLight *= mix(1.0 - ${strength.toFixed(2)}, 1.0, smoothstep(0.0, 0.65, facing));
+}
+#include <opaque_fragment>`;
+
+function withEdges(m: THREE.MeshPhysicalMaterial, strength: number, key: string): THREE.MeshPhysicalMaterial {
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (shader, renderer) => {
+    prev.call(m, shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", EDGE_GLSL(strength));
+  };
+  m.customProgramCacheKey = () => key;
+  return m;
+}
+
 function withGrain(m: THREE.MeshPhysicalMaterial): THREE.MeshPhysicalMaterial {
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
@@ -505,15 +536,15 @@ export function makeMaterials() {
   const wood = (base: string, grain: string, seed: number, roughness: number) =>
     new THREE.MeshStandardMaterial({ map: woodTexture(base, grain, seed), roughness, metalness: 0 });
   // Several planks per colour so neighbouring squares don't look identical.
-  const lightSquares = [1, 2, 3, 4].map((s) => wood("#d2a872", "#946234", s, 0.74));
+  const lightSquares = [1, 2, 3, 4].map((s) => wood("#c39a66", "#875a2e", s, 0.76));
   const darkSquares = [5, 6, 7, 8].map((s) => wood("#6e4325", "#3b2010", s, 0.7));
   return {
     // Real ivory: warm, creamy and softly matte rather than glossy white.
-    ivory: new THREE.MeshPhysicalMaterial({
-      color: 0xd8c39a, roughness: 0.6, specularIntensity: 0.45, clearcoat: 0.08, clearcoatRoughness: 0.6,
-      sheen: 0.25, sheenColor: new THREE.Color(0xf6e3bd),
-    }),
-    rosewood: withGrain(new THREE.MeshPhysicalMaterial({ color: 0x4a1c0e, roughness: 0.58, specularIntensity: 0.5, clearcoat: 0.12, clearcoatRoughness: 0.5 })),
+    ivory: withEdges(new THREE.MeshPhysicalMaterial({
+      color: 0xd2bb90, roughness: 0.62, specularIntensity: 0.4, clearcoat: 0.06, clearcoatRoughness: 0.6,
+      sheen: 0.2, sheenColor: new THREE.Color(0xf0dcb2),
+    }), 0.5, "ivory-edges"),
+    rosewood: withEdges(withGrain(new THREE.MeshPhysicalMaterial({ color: 0x4a1c0e, roughness: 0.58, specularIntensity: 0.5, clearcoat: 0.12, clearcoatRoughness: 0.5 })), 0.4, "rosewood-grain-edges"),
     brass: new THREE.MeshPhysicalMaterial({ color: 0xb08a4e, metalness: 1, roughness: 0.42 }),
     lightSquare: lightSquares[0],
     darkSquare: darkSquares[0],

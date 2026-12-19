@@ -53,6 +53,7 @@ export function Board3D(props: Board3DProps) {
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.78;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -62,7 +63,7 @@ export function Board3D(props: Board3DProps) {
     scene.background = new THREE.Color(0x2a211b);
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environmentIntensity = 0.6; // softer reflections: wood and ivory, not glass
+    scene.environmentIntensity = 0.32; // low ambient glow, so shadows shape the carving
     const mats = makeMaterials();
 
     // Board
@@ -92,13 +93,21 @@ export function Board3D(props: Board3DProps) {
     scene.add(ground);
 
     // Lights
-    const key = new THREE.DirectionalLight(0xfff6ea, 2.4);
-    key.position.set(-5, 11, 7);
+    // A warm key light from low on one side casts longer shadows into the carving.
+    const key = new THREE.DirectionalLight(0xffe9cc, 2.6);
+    key.position.set(-8, 7.5, 5);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
     Object.assign(key.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7 });
-    key.shadow.bias = -0.0005;
-    scene.add(key, new THREE.HemisphereLight(0xffffff, 0x332211, 0.45));
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.02;
+    key.shadow.radius = 2;
+    // A dim cool fill, and a back light that rims the silhouettes.
+    const fill = new THREE.DirectionalLight(0xc8d4ff, 0.35);
+    fill.position.set(7, 5, -3);
+    const rim = new THREE.DirectionalLight(0xfff1dc, 1.1);
+    rim.position.set(3, 6, -10);
+    scene.add(key, fill, rim, new THREE.HemisphereLight(0xffffff, 0x221408, 0.18));
 
     const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
     camera.position.copy(CAMERA[propsRef.current.view]);
