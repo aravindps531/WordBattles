@@ -2,6 +2,7 @@ import { Chess, type Square } from "chess.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { describeChessEnd, type Color } from "../../shared/chess";
 import { getEngine, levelOptions } from "../engine";
+import { Captured } from "../Captured";
 import { Board3D, type ViewPreset } from "./Board3D";
 import {
   agreeDraw, canUndo, currentFen, deleteGame, getGame, isComputersTurn, listGames, newGame, playMove,
@@ -215,6 +216,15 @@ function OfflineGame({ id, onExit, onNew }: { id: string; onExit: () => void; on
       </div>
 
       <div class="offline-controls">
+        <div class="taken">
+          {(["w", "b"] as const).map((c) => (
+            <div key={c} class="taken-row">
+              <span class={`cdot ${c}`} aria-hidden="true" />
+              <span><b>{players(c)}</b> <span class="muted small">took</span></span>
+              <Captured fens={s.fens} by={c} />
+            </div>
+          ))}
+        </div>
         <div class="row">
           <button class="btn primary" disabled={!canUndo(game) || thinking} onClick={() => { undo(game); setSelected(null); commit(); }}>Undo</button>
           <button class="btn" onClick={switchDim}>{dim === "3d" ? "Flat board" : "3D board"}</button>

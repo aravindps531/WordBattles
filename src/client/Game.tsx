@@ -357,7 +357,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
         <span class="top-right">
           {rules.variant === "mega" && <span class="mega-tag">Mega</span>}
           {mySeat === null && <span class="watch-tag">Watching</span>}
-          <span class="bag" title="Tiles left in the bag">Bag: <b>{view.bagCount}</b></span>
+          <BagCount n={view.bagCount} />
           {rules.size > 15 && (
             <button class="btn zoom-btn" onClick={() => setZoomed((z) => !z)} aria-pressed={zoomed}>
               {zoomed ? "Fit" : "Zoom"}
@@ -391,6 +391,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
               <span class="tag">{isTurn ? "Playing" : isNext ? "Next" : won ? "Winner" : s.resigned ? "Left" : `#${i + 1}`}</span>
               <span class="pname">{i === mySeat ? "You" : s.name}</span>
               <span class="pscore">{s.score}</span>
+              {view.status === "active" && view.bagCount === 0 && !s.resigned && <TilesLeft n={s.tiles} />}
             </li>
           );
         })}
@@ -543,6 +544,15 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
       )}
     </div>
   );
+}
+
+export function BagCount({ n }: { n: number }) {
+  return <span class="bag" title="Tiles left in the bag">{n === 0 ? <b>Bag empty</b> : <>Bag: <b>{n}</b></>}</span>;
+}
+
+/** How many tiles a player still holds. Shown once the bag is empty (until then everyone has a full rack). */
+export function TilesLeft({ n }: { n: number }) {
+  return <span class={`ptiles ${n <= 2 ? "low" : ""}`}>{n} tile{n === 1 ? "" : "s"} left</span>;
 }
 
 export function Tile({ letter, blank, pending }: { letter: string; blank?: boolean; pending?: boolean }) {

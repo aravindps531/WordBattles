@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { BLANK, rulesFor, type Variant } from "../../shared/constants";
 import type { Dictionary } from "../../shared/dictionary";
 import { evaluatePlacement, MoveError, nextSeat, viewFor, type PlacedTile } from "../../shared/engine";
-import { moveText, PreviewLine, Tile } from "../Game";
+import { BagCount, moveText, PreviewLine, Tile, TilesLeft } from "../Game";
 import { HowToButton, HowToPanel, useHowTo, WordsHowTo } from "../HowTo";
 import { loadDictionary } from "../words";
 import { when } from "./localStore";
@@ -301,7 +301,7 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
         <button class="back link-btn" onClick={onExit}>&larr; Saved games</button>
         <span class="top-right">
           {rules.variant === "mega" && <span class="mega-tag">Mega</span>}
-          <span class="bag" title="Tiles left in the bag">Bag: <b>{s.bag.length}</b></span>
+          <BagCount n={s.bag.length} />
           {rules.size > 15 && <button class="btn zoom-btn" onClick={() => setZoomed((z) => !z)} aria-pressed={zoomed}>{zoomed ? "Fit" : "Zoom"}</button>}
           <HowToButton onClick={howTo.show} />
         </span>
@@ -330,6 +330,7 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
               <span class="tag">{isTurn ? "Playing" : isNext ? "Next" : won ? "Winner" : s.resigned[i] ? "Left" : `#${i + 1}`}</span>
               <span class="pname">{s.names[i]}</span>
               <span class="pscore">{s.scores[i]}</span>
+              {active && s.bag.length === 0 && !s.resigned[i] && <TilesLeft n={s.racks[i].length} />}
             </li>
           );
         })}

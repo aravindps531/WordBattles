@@ -2,14 +2,13 @@ import { Chess, type Square } from "chess.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { describeChessEnd, isCpu, other, type ChessView, type Color } from "../shared/chess";
 import { Api, type ApiError, type ChessAction } from "./api";
+import { Captured, pieceUrl } from "./Captured";
 import { ChatPanel, useChat } from "./Chat";
 import { ChessHowTo, HowToButton, HowToPanel, useHowTo } from "./HowTo";
 import { getEngine, levelOptions, winChance } from "./engine";
 
 const POLL_MS = 15000;
 const FILES = "abcdefgh";
-const VALUES: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-const START_COUNT: Record<string, number> = { p: 8, n: 2, b: 2, r: 2, q: 1 };
 const CONFIRM_KEY = "swb-chess-confirm";
 
 type Mark = "best" | "good" | "inaccuracy" | "mistake" | "blunder";
@@ -23,30 +22,6 @@ function readBool(key: string, fallback: boolean) {
 }
 function writeBool(key: string, v: boolean) {
   try { localStorage.setItem(key, v ? "1" : "0"); } catch { /* ignore */ }
-}
-
-function pieceUrl(color: Color, type: string) {
-  return `/pieces/${color}${type.toUpperCase()}.svg`;
-}
-
-/** Pieces each side has captured, and the material balance, for a position. */
-function material(fen: string) {
-  const counts: Record<Color, Record<string, number>> = { w: {}, b: {} };
-  for (const ch of fen.split(" ")[0]) {
-    if (!/[a-z]/i.test(ch)) continue;
-    const c: Color = ch === ch.toUpperCase() ? "w" : "b";
-    const t = ch.toLowerCase();
-    counts[c][t] = (counts[c][t] ?? 0) + 1;
-  }
-  const lost = (c: Color) => {
-    const out: string[] = [];
-    for (const t of ["q", "r", "b", "n", "p"]) {
-      for (let i = counts[c][t] ?? 0; i < START_COUNT[t]; i++) out.push(t);
-    }
-    return out;
-  };
-  const score = (c: Color) => Object.entries(counts[c]).reduce((s, [t, n]) => s + VALUES[t] * n, 0);
-  return { capturedBy: { w: lost("b"), b: lost("w") }, diff: score("w") - score("b") };
 }
 
 function relTime(ts: number): string {
@@ -289,7 +264,9 @@ export function ChessPage({ api, token, gameId }: { api: Api; token: string; gam
   const orientation: Color = flipped ? other(my) : my;
   const ranks = orientation === "w" ? [8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8];
   const files = orientation === "w" ? FILES.split("") : FILES.split("").reverse();
-  const mat = material(shownFen!);
+  // Up to the position being shown, so stepping back through moves also puts pieces back.
+  const shownFens = view.fens.slice(0, shownPly + 1);
+  if (pending) shownFens.push(shownFen!);
   const topColor = other(orientation);
   const bottomColor = orientation;
   const sideName = (c: Color) => (c === view.myColor ? "You" : (c === "w" ? view.white : view.black).name);
@@ -301,15 +278,11 @@ export function ChessPage({ api, token, gameId }: { api: Api; token: string; gam
 
   const PlayerBar = ({ c }: { c: Color }) => {
     const toMove = view.status === "active" && view.turn === c;
-    const adv = c === "w" ? mat.diff : -mat.diff;
     return (
       <div class={`cplayer ${toMove ? "to-move" : ""}`}>
         <span class={`cdot ${c}`} aria-hidden="true" />
         <span class="cname">{sideName(c)}</span>
-        <span class="captured" aria-label="Captured pieces">
-          {mat.capturedBy[c].map((t, i) => <img key={i} src={pieceUrl(other(c), t)} alt={t} />)}
-          {adv > 0 && <span class="adv">+{adv}</span>}
-        </span>
+        <Captured fens={shownFens} by={c} />
         {toMove && <span class="cturn">{c === view.myColor ? "Your move" : "To move"}</span>}
       </div>
     );

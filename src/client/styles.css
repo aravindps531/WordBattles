@@ -137,6 +137,8 @@ input {
 .player .tag { grid-column: 1 / -1; font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; line-height: 1.3; }
 .player .pname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.92rem; }
 .player .pscore { font-weight: 800; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.player .ptiles { grid-column: 1 / -1; font-size: 0.82rem; font-weight: 700; color: var(--wait-ink); white-space: nowrap; }
+.player .ptiles.low { color: #b3261e; }
 .player.is-turn { border-color: var(--mine); background: var(--mine-bg); }
 .player.is-turn .tag { color: var(--mine); }
 .player.is-next { border-style: dashed; border-color: var(--wait-ink); }
@@ -292,8 +294,10 @@ input {
 .cdot.b { background: #222; }
 .cname { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .captured { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; }
-.captured img { width: 18px; height: 18px; margin-right: -5px; }
-.captured .adv { margin-left: 8px; font-size: 0.85rem; font-weight: 700; color: var(--muted); }
+.cname:has(+ .captured) { flex: none; max-width: 40%; }
+.cap-group { display: inline-flex; margin-right: 10px; }
+.captured img { width: 26px; height: 26px; margin-right: -10px; }
+.captured .adv { margin-left: 4px; font-size: 0.85rem; font-weight: 700; color: var(--muted); }
 .cturn { margin-left: auto; font-size: 0.8rem; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--wait-bg); color: var(--wait-ink); white-space: nowrap; }
 .cplayer.to-move .cturn { background: var(--mine); color: #fff; }
 
@@ -563,6 +567,9 @@ select { font: inherit; min-height: 44px; padding: 0 10px; border: 1px solid var
   .offline-2d { --bsize: min(calc(100dvh - 130px), calc(100vw - 380px)); }
 }
 .offline-choices { display: grid; gap: 8px; }
+.taken { display: grid; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
+.taken-row > span:nth-child(2) { flex: none; width: 92px; overflow: hidden; text-overflow: ellipsis; display: grid; line-height: 1.2; }
+.taken-row { display: flex; align-items: center; gap: 6px; min-height: 28px; }
 /* ---------- offline Word Battles (pass the device around) */
 .pass-cover { text-align: center; background: var(--mine-bg); border: 2px dashed var(--mine); border-radius: 12px; padding: 14px; display: grid; gap: 6px; }
 .pass-cover p { margin: 0; }

@@ -55,6 +55,24 @@ export function colorOf(g: ChessState, playerId: string): Color | null {
   return null;
 }
 
+/**
+ * Pieces taken by each colour over a game, in the order they were taken.
+ * Compares each position with the one before, so a promoted pawn isn't mistaken for a lost one.
+ */
+export function capturedPieces(fens: string[]): Record<Color, string[]> {
+  const out: Record<Color, string[]> = { w: [], b: [] };
+  const count = (placement: string, ch: string) => placement.split(ch).length - 1;
+  for (let i = 1; i < fens.length; i++) {
+    const [prev, mover] = fens[i - 1].split(" ") as [string, Color];
+    const next = fens[i].split(" ")[0];
+    for (const t of "qrbnp") {
+      const ch = mover === "w" ? t : t.toUpperCase(); // the opponent's piece
+      if (count(next, ch) < count(prev, ch)) out[mover].push(t);
+    }
+  }
+  return out;
+}
+
 /** Position identity for repetition: placement, side to move, castling, en passant. */
 function positionKey(fen: string): string {
   return fen.split(" ").slice(0, 4).join(" ");
