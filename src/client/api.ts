@@ -1,4 +1,5 @@
 import type { Variant } from "../shared/constants";
+import type { HandRecord, PokerView } from "../shared/poker";
 import type { CardPlay, GameView, PlacedTile } from "../shared/engine";
 import type { ChessView, Color } from "../shared/chess";
 import type { GoColor, GoView } from "../shared/go";
@@ -99,6 +100,7 @@ export interface MeResponse {
   family: { id: string; name: string }[];
   games: AnySummary[];
   familyGames?: WatchSummary[];
+  poker?: { seated: string[]; playing: boolean; myTurn: boolean } | null;
   room: { id: string; name: string; title: string; isOwner: boolean };
   rooms: { id: string; name: string; title: string; isOwner: boolean; turns: number }[];
 }
@@ -141,7 +143,7 @@ export class Api {
     return this.req<MeResponse>(`/api/me${room ? `?room=${encodeURIComponent(room)}` : ""}`);
   }
   manageRoom(roomId: string) {
-    return this.req<{ room: { id: string; name: string }; members: RoomMember[] }>(`/api/rooms/${roomId}/manage`);
+    return this.req<{ room: { id: string; name: string; poker: boolean }; members: RoomMember[] }>(`/api/rooms/${roomId}/manage`);
   }
   addRoomMember(roomId: string, name: string) {
     return this.req<{ player: { id: string; name: string; link: string } }>(`/api/rooms/${roomId}/members`, { method: "POST", body: JSON.stringify({ name }) });
@@ -151,6 +153,20 @@ export class Api {
   }
   renameRoom(roomId: string, name: string) {
     return this.req<{ ok: true }>(`/api/rooms/${roomId}`, { method: "POST", body: JSON.stringify({ name }) });
+  }
+  setRoomPoker(roomId: string, poker: boolean) {
+    return this.req<{ ok: true }>(`/api/rooms/${roomId}`, { method: "POST", body: JSON.stringify({ poker }) });
+  }
+  poker(roomId: string, since?: number) {
+    return this.req<(PokerView & { roomTitle?: string }) | { unchanged: true; version: number }>(
+      `/api/poker/${roomId}${since !== undefined ? `?since=${since}` : ""}`,
+    );
+  }
+  pokerDo(roomId: string, action: string, extra: { seq?: number; to?: number; amount?: number; afterHand?: number } = {}) {
+    return this.req<PokerView>(`/api/poker/${roomId}`, { method: "POST", body: JSON.stringify({ do: action, ...extra }) });
+  }
+  pokerHistory(roomId: string) {
+    return this.req<{ hands: HandRecord[] }>(`/api/poker/${roomId}/history`);
   }
   game(id: string, since?: number) {
     return this.req<GameView | { unchanged: true; version: number }>(

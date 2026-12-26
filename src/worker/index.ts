@@ -10,6 +10,7 @@ import {
   turnOf, type ChessState, type Color, type Side,
 } from "../shared/chess";
 import * as Go from "../shared/go";
+import * as Poker from "../shared/poker";
 import * as Sea from "../shared/seabattle";
 import { sendPush, type VapidKeys } from "./webpush";
 
@@ -196,6 +197,9 @@ async function removeFromRoom(env: Env, roomId: string, playerId: string) {
       : (st as { status?: string }).status === "finished";
     await env.DB.prepare("UPDATE games SET state = ?, version = version + 1, status = ?, updated_at = ? WHERE id = ?")
       .bind(JSON.stringify(st), done ? "finished" : "active", now, row.id).run();
+  }
+  if (await env.DB.prepare("SELECT 1 AS ok FROM poker_tables WHERE room_id = ?").bind(roomId).first()) {
+    await changeTable(env, roomId, (t) => Poker.remove(t, playerId));
   }
   await env.DB.prepare("DELETE FROM room_members WHERE room_id = ? AND player_id = ?").bind(roomId, playerId).run();
   const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM room_members WHERE player_id = ?").bind(playerId).first<{ n: number }>();
@@ -421,6 +425,112 @@ function summary(row: GameRow, playerId: string) {
   };
 }
 
+// ------------------------------------------------------------------ poker
+
+interface TableRow { state: string; version: number }
+const readTable = (env: Env, roomId: string) =>
+  env.DB.prepare("SELECT state, version FROM poker_tables WHERE room_id = ?").bind(roomId).first<TableRow>();
+
+/** Applies a change to a room's table, trying again if someone else's change got in first. */
+async function changeTable(env: Env, roomId: string, change: (t: Poker.PokerState) => void): Promise<{ t: Poker.PokerState; version: number }> {
+  for (let tries = 0; tries < 6; tries++) {
+    const row = await readTable(env, roomId);
+    if (!row) {
+      await env.DB.prepare("INSERT OR IGNORE INTO poker_tables (room_id, state, version, updated_at) VALUES (?, ?, 1, ?)")
+        .bind(roomId, JSON.stringify(Poker.newTable()), Date.now()).run();
+      continue;
+    }
+    const t = JSON.parse(row.state) as Poker.PokerState;
+    change(t); // throws if it isn't allowed
+    const r = await env.DB.prepare("UPDATE poker_tables SET state = ?, version = version + 1, updated_at = ? WHERE room_id = ? AND version = ?")
+      .bind(JSON.stringify(t), Date.now(), roomId, row.version).run();
+    if (!r.meta.changes) continue;
+    if (t.hand?.over) {
+      // Rewritten when someone shows their cards; a later write must never undo an earlier show.
+      await env.DB.prepare(
+        `INSERT INTO poker_hands (room_id, hand_no, data) VALUES (?1, ?2, ?3)
+           ON CONFLICT (room_id, hand_no) DO UPDATE SET data = ?3 WHERE (SELECT version FROM poker_tables WHERE room_id = ?1) = ?4`,
+      ).bind(roomId, t.hand.no, JSON.stringify(Poker.recordOf(t.hand)), row.version + 1).run();
+    }
+    return { t, version: row.version + 1 };
+  }
+  throw new HttpError(409, "The table is busy. Please try again.");
+}
+
+async function handlePoker(req: Request, env: Env, ctx: ExecutionContext, url: URL, me: Player, rid: string, history: boolean): Promise<Response> {
+  const roomId = await requireRoomMember(env, rid, me.id);
+  const room = await env.DB.prepare("SELECT poker FROM rooms WHERE id = ?").bind(roomId).first<{ poker: number }>();
+  if (!room?.poker) throw new HttpError(404, "This room doesn't have a poker table.");
+
+  if (history) {
+    const { results } = await env.DB.prepare("SELECT data FROM poker_hands WHERE room_id = ? ORDER BY hand_no DESC LIMIT 40")
+      .bind(roomId).all<{ data: string }>();
+    return json({ hands: results.map((r) => Poker.historyFor(JSON.parse(r.data) as Poker.HandRecord, me.id)) });
+  }
+
+  const view = async (t: Poker.PokerState, version: number) => {
+    const { results } = await env.DB.prepare("SELECT player_id FROM room_members WHERE room_id = ?").bind(roomId).all<{ player_id: string }>();
+    const members = new Set(results.map((r) => r.player_id));
+    const v = Poker.pokerViewFor(t, me.id, version);
+    return json({ ...v, leaders: v.leaders.filter((l) => members.has(l.id)), roomTitle: await roomTitle(env, roomId) });
+  };
+
+  if (req.method === "GET") {
+    const since = Number(url.searchParams.get("since") ?? NaN);
+    const row = await readTable(env, roomId);
+    const version = row?.version ?? 0;
+    if (since === version) return json({ unchanged: true, version });
+    return view(row ? JSON.parse(row.state) as Poker.PokerState : Poker.newTable(), version);
+  }
+  if (req.method !== "POST") throw new HttpError(405, "Method not allowed.");
+
+  const input = await body<{ do?: string; seq?: number; to?: number; amount?: number; afterHand?: number }>(req);
+  let nudge: string | null = null;
+  const { t, version } = await changeTable(env, roomId, (t) => {
+    const now = Date.now();
+    switch (input.do) {
+      case "fold": case "check": case "call": case "raise":
+        return Poker.act(t, me.id, { do: input.do, to: input.to, seq: input.seq }, now);
+      case "deal": return Poker.deal(t, me.id, input.afterHand, rng, now);
+      case "sit": return Poker.sit(t, me.id, me.name, input.amount);
+      case "top-up": return Poker.topUp(t, me.id, input.amount);
+      case "leave": return Poker.leave(t, me.id);
+      case "stay": return Poker.stay(t, me.id);
+      case "sit-out": return Poker.sitOut(t, me.id);
+      case "show": return Poker.show(t, me.id);
+      case "reset": return Poker.resetBankroll(t, me.id, me.name);
+      case "act-for": return Poker.actForAbsent(t, me.id, me.name, input.seq, now);
+      case "nudge": {
+        const p = Poker.running(t) && t.hand.toAct !== null ? t.hand.players[t.hand.toAct] : null;
+        if (!p || p.id === me.id) throw new HttpError(400, "There's no one to nudge.");
+        if (now - (t.nudgedAt ?? 0) < 20_000) throw new HttpError(429, "They've just been nudged. Give them a moment.");
+        t.nudgedAt = now;
+        nudge = p.id;
+        return;
+      }
+      case "invite":
+        if (now - (t.calledAt ?? 0) < 5 * 60_000) throw new HttpError(429, "Everyone has just been called. Try again in a few minutes.");
+        t.calledAt = now;
+        return;
+      default: throw new HttpError(400, "Unknown action.");
+    }
+  });
+  const link = (p: Player) => `/p/${p.token}/poker/${roomId}`;
+  if (nudge) {
+    ctx.waitUntil(notify(env, url.origin, [nudge], (p) => ({
+      title: "Poker: it's on you", body: `${me.name} is waiting for you to act.`, url: link(p), tag: `poker-${roomId}`,
+    }), roomId));
+  }
+  if (input.do === "invite") {
+    const { results } = await env.DB.prepare("SELECT player_id FROM room_members WHERE room_id = ?").bind(roomId).all<{ player_id: string }>();
+    const away = results.map((r) => r.player_id).filter((id) => id !== me.id && Poker.seatOf(t, id) < 0);
+    ctx.waitUntil(notify(env, url.origin, away, (p) => ({
+      title: "Poker table is open", body: `${me.name} wants to play. Come and take a seat.`, url: link(p), tag: `poker-${roomId}`,
+    }), roomId));
+  }
+  return view(t, version);
+}
+
 // ------------------------------------------------------------------ routes
 
 async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
@@ -552,12 +662,15 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   // --- player
   const me = await authPlayer(req, env);
 
+  m = /^\/api\/poker\/([\w-]+)(\/history)?$/.exec(path);
+  if (m) return handlePoker(req, env, ctx, url, me, m[1], !!m[2]);
+
   if (path === "/api/me" && method === "GET") {
     const { results: myRooms } = await env.DB.prepare(
-      `SELECT r.id, r.name, r.owner_id, o.name AS owner FROM rooms r JOIN room_members m ON m.room_id = r.id
+      `SELECT r.id, r.name, r.owner_id, r.poker, o.name AS owner FROM rooms r JOIN room_members m ON m.room_id = r.id
         LEFT JOIN players o ON o.id = r.owner_id
         WHERE m.player_id = ? ORDER BY r.created_at`,
-    ).bind(me.id).all<{ id: string; name: string; owner_id: string | null; owner: string | null }>();
+    ).bind(me.id).all<{ id: string; name: string; owner_id: string | null; owner: string | null; poker: number }>();
     if (!myRooms.length) throw new HttpError(403, "You're not in any room yet.");
     const wanted = url.searchParams.get("room");
     const room = myRooms.find((r) => r.id === wanted) ?? myRooms[0];
@@ -590,7 +703,18 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
           AND (status = 'active' OR updated_at > ?)
         ORDER BY updated_at DESC LIMIT 30`,
     ).bind(me.id, room.id, Date.now() - 14 * 86400000).all<GameRow>();
+    let poker: { seated: string[]; playing: boolean; myTurn: boolean } | null = null;
+    if (room.poker) {
+      const row = await readTable(env, room.id);
+      const t = row ? JSON.parse(row.state) as Poker.PokerState : Poker.newTable();
+      const h = Poker.running(t) ? t.hand : null;
+      poker = {
+        seated: t.seats.flatMap((s) => (s ? [s.name] : [])), playing: !!h,
+        myTurn: !!h && h.toAct !== null && h.players[h.toAct].id === me.id,
+      };
+    }
     return json({
+      poker,
       me: { id: me.id, name: me.name },
       room: { id: room.id, name: room.name, title: titleOf(room.id, room.owner), isOwner: room.owner_id === me.id },
       rooms: myRooms.map((r) => ({
@@ -713,7 +837,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
 
   m = /^\/api\/rooms\/([\w-]+)(\/manage|\/members(?:\/([\w-]+))?)?$/.exec(path);
   if (m) {
-    const room = await env.DB.prepare("SELECT id, name, owner_id FROM rooms WHERE id = ?").bind(m[1]).first<{ id: string; name: string; owner_id: string | null }>();
+    const room = await env.DB.prepare("SELECT id, name, owner_id, poker FROM rooms WHERE id = ?").bind(m[1]).first<{ id: string; name: string; owner_id: string | null; poker: number }>();
     if (!room || room.owner_id !== me.id) throw new HttpError(403, "Only the room's owner can manage it.");
     if (m[2] === "/manage" && method === "GET") {
       const { results } = await env.DB.prepare(
@@ -721,7 +845,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
            FROM players p JOIN room_members m ON m.player_id = p.id WHERE m.room_id = ? ORDER BY m.joined_at`,
       ).bind(room.id).all<{ id: string; name: string; token: string; rooms: number }>();
       return json({
-        room: { id: room.id, name: room.name },
+        room: { id: room.id, name: room.name, poker: !!room.poker },
         members: results.map((p) => ({
           id: p.id, name: p.name, isOwner: p.id === room.owner_id,
           // An owner only gets links for people who belong solely to their room (a link opens all of someone's rooms).
@@ -740,7 +864,11 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
       return json({ ok: true });
     }
     if (!m[2] && method === "POST") {
-      const { name } = await body<{ name?: string }>(req);
+      const { name, poker } = await body<{ name?: string; poker?: boolean }>(req);
+      if (typeof poker === "boolean") {
+        await env.DB.prepare("UPDATE rooms SET poker = ? WHERE id = ?").bind(poker ? 1 : 0, room.id).run();
+        return json({ ok: true });
+      }
       await env.DB.prepare("UPDATE rooms SET name = ? WHERE id = ?").bind(cleanName(name), room.id).run();
       return json({ ok: true });
     }
@@ -1356,7 +1484,7 @@ export default {
       return env.ASSETS.fetch(req);
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message }, e.status);
-      if (e instanceof MoveError || e instanceof ChessError || e instanceof Go.GoError || e instanceof Sea.SeaError) return json({ error: e.message }, 422);
+      if (e instanceof MoveError || e instanceof ChessError || e instanceof Go.GoError || e instanceof Sea.SeaError || e instanceof Poker.PokerError) return json({ error: e.message }, 422);
       console.error(e);
       return json({ error: "Something went wrong. Please try again." }, 500);
     }

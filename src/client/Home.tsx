@@ -102,6 +102,20 @@ export function HomePage({ api, token }: { api: Api; token: string }) {
       {waiting.length > 0 && <Section title="Waiting for others" games={waiting} token={token} meId={data.me.id} />}
       {active.length === 0 && <p class="muted">No games in progress. Start one below.</p>}
 
+      {data.poker && (
+        <a class={`card poker-entry ${data.poker.myTurn ? "mine" : ""}`} href={`/p/${token}/poker/${data.room.id}`}>
+          <span>
+            <b>Poker table</b><br />
+            <span class="muted small">
+              {data.poker.myTurn ? "It's your turn to act."
+                : data.poker.seated.length ? `At the table: ${data.poker.seated.join(", ")}${data.poker.playing ? ". Hand in progress." : "."}`
+                : "Texas Hold'em, blinds 5 and 10. No one is sitting yet."}
+            </span>
+          </span>
+          <span class="btn primary">Open</span>
+        </a>
+      )}
+
       <NewGame api={api} token={token} family={data.family} />
 
       {(data.familyGames?.length ?? 0) > 0 && <FamilyGames games={data.familyGames!} token={token} roomName={data.room.name} />}
@@ -545,7 +559,7 @@ function NotificationsCard({ api }: { api: Api }) {
 }
 
 function ManageRoom({ api, roomId, ownerName, onClose }: { api: Api; roomId: string; ownerName: string; onClose: () => void }) {
-  const [room, setRoom] = useState<{ id: string; name: string } | null>(null);
+  const [room, setRoom] = useState<{ id: string; name: string; poker: boolean } | null>(null);
   const [members, setMembers] = useState<RoomMember[]>([]);
   const [name, setName] = useState("");
   const [roomName, setRoomName] = useState("");
@@ -614,6 +628,14 @@ function ManageRoom({ api, roomId, ownerName, onClose }: { api: Api; roomId: str
           ))}
         </ul>
 
+        {room && (
+          <label class="setting">
+            <input type="checkbox" checked={room.poker} onChange={async (e) => {
+              try { await api.setRoomPoker(roomId, (e.target as HTMLInputElement).checked); load(); } catch (err) { setError((err as Error).message); }
+            }} />
+            Poker table (play chips only)
+          </label>
+        )}
         <details>
           <summary class="muted small">Rename room</summary>
           <div class="row">

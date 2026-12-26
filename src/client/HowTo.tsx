@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 
-export type HowToKey = "words" | "chess" | "go" | "sea";
+export type HowToKey = "words" | "chess" | "go" | "sea" | "poker";
 const storageKey = (k: HowToKey) => `swb-howto-hidden-${k}`;
 
 function isHidden(k: HowToKey): boolean {
@@ -82,6 +82,22 @@ export function GoHowTo() {
       <li><b>Ending:</b> when neither of you can gain more, both <b>Pass</b>. Then tap any groups that are surrounded and would be captured anyway (dead stones) and press <b>Accept score</b>. If you disagree, press <b>Resume play</b> and settle it on the board.</li>
       <li><b>Scoring:</b> your stones plus empty points you surround. White gets 7.5 extra points (komi) for moving second.</li>
       <li>Turn on <b>Beginner hints</b> to see which stones are in danger (red) or can be captured (green).</li>
+    </ul>
+  );
+}
+
+export function PokerHowTo() {
+  return (
+    <ul>
+      <li><b>Goal:</b> win chips by having the best hand, or by getting everyone else to fold. They're play chips only.</li>
+      <li><b>Sitting down:</b> everyone has a million chips. Bring 200 to 2,000 to the table. You can top back up to 2,000 at any time, and winnings can take you higher.</li>
+      <li><b>Each hand:</b> you get two cards only you can see. Five shared cards arrive in stages (three, then one, then one), with betting before and after each stage. Your best five of the seven count.</li>
+      <li><b>Blinds:</b> two players put in 5 and 10 before the cards are dealt, so there's always something to play for.</li>
+      <li><b>On your turn:</b> <b>Check</b> (free, if nobody has bet), <b>Call</b> (match the bet), <b>Raise</b> or <b>Fold</b>. The line above your cards tells you what you have.</li>
+      <li><b>All in:</b> if you run out of chips mid-hand you stay in, and can win only as much as you matched from each player.</li>
+      <li><b>Showing:</b> the winner of a showdown shows their cards. Everyone else can keep theirs secret.</li>
+      <li><b>Coming and going:</b> sit down or leave between hands. If someone has wandered off, <b>Nudge</b> them; after a minute you can play on without them (they check if it's free, otherwise fold).</li>
+      <li><b>Hands, best first:</b> royal flush, straight flush (five in a row, same suit), four of a kind, full house (three and two), flush (five of one suit), straight (five in a row), three of a kind, two pair, pair, high card.</li>
     </ul>
   );
 }
