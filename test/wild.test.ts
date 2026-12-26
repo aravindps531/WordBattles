@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+import { BLANK, WILD_DECK, type WildCard } from "../src/shared/constants";
+import { applyCard, applyPass, applyPlay, createGame, viewFor, type GameState } from "../src/shared/engine";
+import { newWordsGame, undo, useCard } from "../src/client/offline/localWords";
+
+function rng(seed = 5) {
+  let a = seed >>> 0;
+  return (n: number) => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), a | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+}
+const words = new Set(["CAT", "CUT", "AT", "CATS"]);
+const opts = { isWord: (w: string) => words.has(w), rng: rng(9) };
+
+function game(hand: WildCard[] = [], players = 2): GameState {
+  const g = createGame(["a", "b", "c"].slice(0, players).map((id) => ({ id, name: id })), rng(), "wild");
+  g.racks[0] = ["C", "A", "T", "S", "E", "E", "E", "Q"];
+  g.wild!.hands[0] = [...hand];
+  return g;
+}
+const put = (g: GameState, r: number, c: number, w: string) => [...w].forEach((l, i) => { g.board[r][c + i] = { l }; });
+const total = (g: GameState) => g.bag.length + g.racks.flat().length + g.board.flat().filter(Boolean).length;
+const CAT = [{ r: 10, c: 9, l: "C" }, { r: 10, c: 10, l: "A" }, { r: 10, c: 11, l: "T" }];
+
+describe("Mega Wild", () => {
+  it("deals the 12-card deck onto separate plain squares; ordinary games have none", () => {
+    for (let s = 1; s < 60; s++) {
+      const g = createGame([{ id: "a", name: "A" }, { id: "b", name: "B" }], rng(s), "wild");
+      const m = g.wild!.mystery;
+      expect(new Set(m.map((x) => `${x.r},${x.c}`)).size).toBe(12);
+      expect(m.map((x) => x.card).sort()).toEqual([...WILD_DECK].sort());
+    }
+    expect(createGame([{ id: "a", name: "A" }, { id: "b", name: "B" }], rng(), "mega").wild).toBeUndefined();
+  });
+
+  it("covering a mystery square gives you its card, up to two; what's hidden stays hidden from others", () => {
+    const g = game(["encore"]);
+    g.wild!.mystery = [{ r: 10, c: 9, card: "bomb" }, { r: 10, c: 11, card: "thief" }, { r: 3, c: 4, card: "quake" }];
+    const m = applyPlay(g, 0, CAT, opts);
+    expect(g.wild!.hands[0]).toEqual(["encore", "bomb"]);
+    expect(m).toMatchObject({ found: 1, lost: 1 });
+    const v = viewFor(g, g.seats[1], "x", 1);
+    expect(v.wild).toEqual({ mystery: [{ r: 3, c: 4 }], counts: [2, 0], hand: [], used: false, encore: false });
+    expect(JSON.stringify(v)).not.toMatch(/bomb|quake|thief/);
+  });
+
+  it("Bomb clears 3x3 back into the bag, keeps scores and the turn, and only one card per turn", () => {
+    const g = game(["bomb", "encore"]);
+    put(g, 10, 8, "CATS"); g.board[10][9]!.b = true; g.scores = [30, 40];
+    g.bag.length = 5;
+    const before = total(g);
+    const m = applyCard(g, 0, { card: "bomb", r: 10, c: 9 }, opts);
+    expect(m.hit!.map((h) => h.l).join("")).toBe("CAT");
+    expect(g.board[10][11]).toEqual({ l: "S" });
+    expect(g.bag).toContain(BLANK); // the blank goes back as a blank
+    expect(total(g)).toBe(before);
+    expect(g.scores).toEqual([30, 40]);
+    expect(g.turn).toBe(0);
+    expect(() => applyCard(g, 0, { card: "encore" }, opts)).toThrow(/one card per turn/);
+    applyPass(g, 0);
+    expect(g.wild!.used).toBe(false);
+  });
+
+  it("Bomb on empty squares, cards you don't hold, and other people's turns are refused", () => {
+    const g = game(["bomb"]);
+    expect(() => applyCard(g, 0, { card: "bomb", r: 2, c: 2 }, opts)).toThrow(/no tiles/);
+    expect(() => applyCard(g, 0, { card: "bomb", r: 99, c: 2 }, opts)).toThrow();
+    expect(() => applyCard(g, 0, { card: "quake", r: 2, c: 2 }, opts)).toThrow(/don't have/);
+    expect(() => applyCard(g, 1, { card: "bomb", r: 2, c: 2 }, opts)).toThrow(/not your turn/);
+    expect(g.wild!.hands[0]).toEqual(["bomb"]);
+  });
+
+  it("Earthquake clears a full row or column; an emptied board restarts from the centre", () => {
+    const g = game(["quake"]);
+    put(g, 10, 9, "CAT");
+    applyCard(g, 0, { card: "quake", r: 10, c: 0, axis: "row" }, opts);
+    expect(g.board.flat().some(Boolean)).toBe(false);
+    expect(() => applyPlay(g, 0, CAT.map((t) => ({ ...t, r: 3 })), opts)).toThrow(/centre/);
+    applyPlay(g, 0, CAT, opts);
+    const h = game(["quake"]);
+    put(h, 10, 9, "CAT");
+    expect(applyCard(h, 0, { card: "quake", r: 0, c: 10, axis: "col" }, opts).count).toBe(1);
+  });
+
+  it("Alchemist changes a letter only if every word stays valid", () => {
+    const g = game(["alchemist"]);
+    put(g, 10, 9, "CAT");
+    expect(() => applyCard(g, 0, { card: "alchemist", r: 10, c: 10, letter: "Z" }, opts)).toThrow(/CZT/);
+    expect(g.board[10][10]).toEqual({ l: "A" });
+    applyCard(g, 0, { card: "alchemist", r: 10, c: 10, letter: "u" }, opts);
+    expect(g.board[10][10]).toEqual({ l: "U" });
+  });
+
+  it("Thief swaps with the bag first, and with an opponent only when the bag is empty", () => {
+    const g = game(["thief"], 3);
+    const rivals = JSON.stringify(g.racks.slice(1));
+    const before = total(g);
+    applyCard(g, 0, { card: "thief", tile: "Q" }, opts);
+    expect(g.racks[0]).toHaveLength(8);
+    expect(JSON.stringify(g.racks.slice(1))).toBe(rivals);
+    expect(total(g)).toBe(before);
+
+    const h = game(["thief"], 3);
+    h.bag = []; h.racks[2] = ["Z"];
+    expect(() => applyCard(h, 0, { card: "thief", tile: "Q" }, opts)).toThrow(/who/);
+    expect(h.racks[0]).toContain("Q");
+    const m = applyCard(h, 0, { card: "thief", tile: "Q", victim: 2 }, opts);
+    expect(h.racks[2]).toEqual(["Q"]);
+    expect(h.racks[0]).toContain("Z");
+    expect(m.victim).toBe(2);
+    expect(JSON.stringify(m)).not.toMatch(/"Q"|"Z"/); // the letters stay private
+  });
+
+  it("Encore gives one extra turn, with no second card in it", () => {
+    const g = game(["encore", "bomb"]);
+    applyCard(g, 0, { card: "encore" }, opts);
+    applyPlay(g, 0, CAT, opts);
+    expect(g.turn).toBe(0);
+    expect(() => applyCard(g, 0, { card: "bomb", r: 10, c: 10 }, opts)).toThrow(/one card/);
+    g.racks[0][0] = "S";
+    applyPlay(g, 0, [{ r: 10, c: 12, l: "S" }], opts);
+    expect(g.turn).toBe(1);
+  });
+
+  it("one-device games can use a card and undo it", () => {
+    const g = newWordsGame({ names: ["A", "B"], variant: "wild", hideRacks: true }, rng());
+    g.state.wild!.hands[g.state.turn] = ["bomb"];
+    put(g.state, 10, 9, "CAT");
+    const before = JSON.stringify(g.state);
+    useCard(g, { card: "bomb", r: 10, c: 10 }, opts.isWord, rng());
+    expect(g.state.board[10][10]).toBeNull();
+    undo(g);
+    expect(JSON.stringify(g.state)).toBe(before);
+  });
+});

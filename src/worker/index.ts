@@ -1,6 +1,7 @@
+import { rulesFor } from "../shared/constants";
 import { Dictionary } from "../shared/dictionary";
 import {
-  applyExchange, applyPass, applyPlay, applyResign, createGame, MoveError,
+  applyCard, applyExchange, applyPass, describeCard, describeFound, type CardPlay, applyPlay, applyResign, createGame, MoveError,
   type GameState, type Move, viewFor,
 } from "../shared/engine";
 import {
@@ -250,12 +251,21 @@ function describeMove(g: GameState, m: Move): string {
   switch (m.kind) {
     case "play": {
       const main = m.words?.[0]?.w ?? "";
-      return `${who} played ${main} for ${m.score}${m.bingo ? " (all 7 tiles!)" : ""}.`;
+      return `${who} played ${main} for ${m.score}${m.bingo ? ` (all ${rulesFor(g.variant).rackSize} tiles!)` : ""}${describeFound(m)}.`;
     }
     case "exchange": return `${who} swapped ${m.count} tile${m.count === 1 ? "" : "s"}.`;
     case "pass": return `${who} passed.`;
     case "resign": return `${who} left the game.`;
+    case "card": return `${who} ${describeCard(m, (s) => g.names[s])}.`;
   }
+}
+
+/** The whole last turn for a notification: any card played, then the word. */
+function describeTurn(g: GameState): string {
+  let i = g.moves.length - 1;
+  const seat = g.moves[i].seat;
+  while (i > 0 && g.wild && g.moves[i - 1].seat === seat && g.moves.length - i < 3) i--;
+  return g.moves.slice(i).map((m) => describeMove(g, m)).join(" ");
 }
 
 function gameLabel(g: GameState, forPlayer: string): string {
@@ -596,7 +606,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   if (path === "/api/games" && method === "POST") {
     const { playerIds, variant, liveTries, roomId: rid } = await body<{ playerIds?: string[]; variant?: string; liveTries?: boolean; roomId?: string }>(req);
     const roomId = await requireRoomMember(env, rid, me.id);
-    const v = variant === "mega" ? "mega" : "standard";
+    const v = variant === "mega" || variant === "wild" ? variant : "standard";
     const ids = [...new Set([me.id, ...(playerIds ?? [])])];
     if (ids.length < 2 || ids.length > 4) throw new HttpError(400, "Pick 1 to 3 other players.");
     const marks = ids.map(() => "?").join(",");
@@ -615,7 +625,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
         env.DB.prepare("INSERT INTO game_players (game_id, player_id, seat) VALUES (?, ?, ?)").bind(id, pid, seat)),
     ]);
     ctx.waitUntil(notify(env, origin, g.seats.filter((p) => p !== me.id), (p) => ({
-      title: `New ${v === "mega" ? "Mega Word Battle" : "game"} ${gameLabel(g, p.id)}`,
+      title: `New ${v === "wild" ? "Mega Wild" : v === "mega" ? "Mega Word Battle" : "game"} ${gameLabel(g, p.id)}`,
       body: g.seats[g.turn] === p.id
         ? `${me.name} started a game. You go first!`
         : `${me.name} started a game. ${g.names[g.turn]} goes first.`,
@@ -640,7 +650,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   if (m && method === "POST") {
     const input = await body<{
       version?: number; action?: string;
-      tiles?: { r: number; c: number; l: string; b?: boolean }[]; letters?: string[];
+      tiles?: { r: number; c: number; l: string; b?: boolean }[]; letters?: string[]; play?: CardPlay;
     }>(req);
     const row = await loadGame(env, m[1]);
     const g = JSON.parse(row.state) as GameState;
@@ -662,6 +672,12 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
       case "exchange":
         move = applyExchange(g, seat, Array.isArray(input.letters) ? input.letters : [], rng);
         break;
+      case "card": {
+        if (!input.play || typeof input.play !== "object") throw new HttpError(400, "No card.");
+        const dict = await getDictionary(env, req.url);
+        move = applyCard(g, seat, input.play, { isWord: (w) => dict.has(w), rng });
+        break;
+      }
       case "pass": move = applyPass(g, seat); break;
       case "resign": move = applyResign(g, seat); break;
       default: throw new HttpError(400, "Unknown action.");
@@ -674,7 +690,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
     // Their move is made, so their live try is gone.
     ctx.waitUntil(env.DB.prepare("DELETE FROM drafts WHERE game_id = ? AND player_id = ?").bind(row.id, me.id).run());
 
-    const text = describeMove(g, move);
+    const text = describeTurn(g);
     if (g.status === "finished") {
       const winners = g.end!.winners.map((s) => g.names[s]).join(" & ");
       ctx.waitUntil(notify(env, origin, g.seats.filter((p) => p !== me.id), (p) => ({

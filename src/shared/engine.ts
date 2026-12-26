@@ -1,5 +1,6 @@
 import {
-  bagFor, BLANK, rulesFor, SCORELESS_TURN_LIMIT, TILE_POINTS, type Rules, type Variant,
+  bagFor, BLANK, rulesFor, SCORELESS_TURN_LIMIT, TILE_POINTS, WILD_DECK, WILD_HAND_LIMIT, WILD_INFO,
+  type Rules, type Variant, type WildCard,
 } from "./constants";
 
 /** A tile on the board. `b` marks a blank standing in for letter `l`. */
@@ -11,7 +12,7 @@ export interface PlacedTile { r: number; c: number; l: string; b?: boolean }
 
 export interface WordScore { w: string; s: number }
 
-export type MoveKind = "play" | "exchange" | "pass" | "resign";
+export type MoveKind = "play" | "exchange" | "pass" | "resign" | "card";
 
 export interface Move {
   seat: number;
@@ -21,7 +22,32 @@ export interface Move {
   words?: WordScore[];
   tiles?: PlacedTile[];
   bingo?: boolean;
-  count?: number; // tiles exchanged
+  count?: number; // tiles exchanged, or tiles wiped out by a card
+  found?: number; // mystery cards picked up by this play
+  lost?: number;  // mystery cards thrown away because the hand was full
+  // kind = "card"
+  card?: WildCard;
+  hit?: { r: number; c: number; l?: string }[]; // squares the card cleared (with the letter) or changed
+  from?: string; to?: string;       // Alchemist: the letters
+  victim?: number;                  // Thief with an empty bag: the seat swapped with
+}
+
+/** Mega Wild only: hidden cards on the board and in players' hands. */
+export interface WildState {
+  mystery: { r: number; c: number; card: WildCard }[]; // squares not yet covered
+  hands: WildCard[][];                                 // by seat
+  used: boolean;                                       // a card was played this turn
+  encore: boolean;                                     // the next word keeps the turn
+}
+
+/** How a card is played. */
+export interface CardPlay {
+  card: WildCard;
+  r?: number; c?: number;        // Bomb centre, Earthquake square, Alchemist tile
+  axis?: "row" | "col";          // Earthquake
+  letter?: string;               // Alchemist: new letter
+  tile?: string;                 // Thief: the tile to give away
+  victim?: number;               // Thief with an empty bag: whom to swap with
 }
 
 export interface EndSummary {
@@ -49,6 +75,7 @@ export interface GameState {
   status: "active" | "finished";
   end?: EndSummary;
   moves: Move[];
+  wild?: WildState;
 }
 
 export type Rng = (n: number) => number; // returns integer in [0, n)
@@ -237,7 +264,28 @@ export function createGame(players: { id: string; name: string }[], rng: Rng, va
     scorelessStreak: 0,
     status: "active",
     moves: [],
+    ...(variant === "wild" ? { wild: { mystery: dealMystery(rules, rng), hands: order.map(() => []), used: false, encore: false } } : {}),
   };
+}
+
+/** Spreads the deck over plain squares: away from the centre and edges, and from each other. */
+function dealMystery(rules: Rules, rng: Rng): WildState["mystery"] {
+  const spots: { r: number; c: number }[] = [];
+  for (let r = 2; r < rules.size - 2; r++) {
+    for (let c = 2; c < rules.size - 2; c++) {
+      if (!rules.premiums[r][c] && Math.max(Math.abs(r - rules.center), Math.abs(c - rules.center)) > 2) spots.push({ r, c });
+    }
+  }
+  shuffle(spots, rng);
+  const picked: { r: number; c: number }[] = [];
+  for (const gap of [3, 2, 1]) { // relax the spacing only if we run out of room
+    for (const s of spots) {
+      if (picked.length === WILD_DECK.length) break;
+      if (picked.every((p) => Math.max(Math.abs(p.r - s.r), Math.abs(p.c - s.c)) >= gap)) picked.push(s);
+    }
+  }
+  const deck = shuffle([...WILD_DECK], rng);
+  return picked.map((p, i) => ({ ...p, card: deck[i] }));
 }
 
 export function activeSeats(g: GameState): number[] {
@@ -271,6 +319,13 @@ function takeFromRack(rack: string[], needed: string[]): string[] {
 
 function advance(g: GameState) {
   g.turn = nextSeat(g, g.turn);
+  if (g.wild) { g.wild.used = false; g.wild.encore = false; }
+}
+
+/** After a word: normally the next player's turn, unless an Encore card keeps it (no second card, so no chains). */
+function advanceAfterPlay(g: GameState) {
+  if (g.wild?.encore) g.wild.encore = false;
+  else advance(g);
 }
 
 function finish(g: GameState, reason: EndSummary["reason"], outSeat?: number) {
@@ -298,10 +353,10 @@ function finish(g: GameState, reason: EndSummary["reason"], outSeat?: number) {
   g.status = "finished";
 }
 
-function afterScoreless(g: GameState) {
+function afterScoreless(g: GameState, next = advance) {
   g.scorelessStreak += 1;
   if (g.scorelessStreak >= SCORELESS_TURN_LIMIT) finish(g, "scoreless");
-  else advance(g);
+  else next(g);
 }
 
 export interface PlayOptions {
@@ -335,17 +390,159 @@ export function applyPlay(g: GameState, seat: number, tiles: PlacedTile[], opts:
     words: result.words.map((w) => ({ w: w.word, s: w.score })),
     tiles: norm, ...(result.bingo ? { bingo: true } : {}),
   };
+  if (g.wild) {
+    const covered = g.wild.mystery.filter((m) => norm.some((t) => t.r === m.r && t.c === m.c));
+    if (covered.length) {
+      g.wild.mystery = g.wild.mystery.filter((m) => !covered.includes(m));
+      const room = Math.max(0, WILD_HAND_LIMIT - g.wild.hands[seat].length);
+      const kept = covered.slice(0, room);
+      g.wild.hands[seat].push(...kept.map((m) => m.card));
+      if (kept.length) move.found = kept.length;
+      if (covered.length > kept.length) move.lost = covered.length - kept.length;
+    }
+  }
   g.moves.push(move);
 
   if (g.racks[seat].length === 0 && g.bag.length === 0) {
     finish(g, "out", seat);
   } else if (result.score === 0) {
-    afterScoreless(g);
+    afterScoreless(g, advanceAfterPlay);
   } else {
     g.scorelessStreak = 0;
-    advance(g);
+    advanceAfterPlay(g);
   }
   return move;
+}
+
+// ------------------------------------------------------------- Mega Wild cards
+
+/** The words (2+ letters) running through a square, across and down. */
+export function wordsThrough(board: Board, r: number, c: number): string[] {
+  const out: string[] = [];
+  for (const [dr, dc] of [[0, 1], [1, 0]]) {
+    let a = r, b = c;
+    while (board[a - dr]?.[b - dc]) { a -= dr; b -= dc; }
+    let w = "";
+    while (board[a]?.[b]) { w += board[a][b]!.l; a += dr; b += dc; }
+    if (w.length > 1) out.push(w);
+  }
+  return out;
+}
+
+/** The squares a Bomb or Earthquake would hit. */
+export function cardArea(size: number, card: WildCard, r: number, c: number, axis: "row" | "col" = "row"): { r: number; c: number }[] {
+  const out: { r: number; c: number }[] = [];
+  if (card === "bomb") {
+    for (let a = r - 1; a <= r + 1; a++) for (let b = c - 1; b <= c + 1; b++) {
+      if (a >= 0 && b >= 0 && a < size && b < size) out.push({ r: a, c: b });
+    }
+  } else if (card === "quake") {
+    for (let i = 0; i < size; i++) out.push(axis === "row" ? { r, c: i } : { r: i, c });
+  }
+  return out;
+}
+
+/**
+ * Plays a wildcard. It doesn't use up the turn: the player still plays, swaps or passes afterwards.
+ * One card per turn. Points already scored are never taken away.
+ */
+export function applyCard(g: GameState, seat: number, p: CardPlay, opts: PlayOptions & { rng: Rng }): Move {
+  assertTurn(g, seat);
+  const w = g.wild;
+  if (!w) throw new MoveError("This game has no wildcards.");
+  if (w.used) throw new MoveError("You can only use one card per turn.");
+  const held = w.hands[seat].indexOf(p.card);
+  if (held < 0) throw new MoveError("You don't have that card.");
+  const move: Move = { seat, kind: "card", card: p.card, score: 0, at: opts.now ?? Date.now() };
+  const size = g.board.length;
+  const square = () => {
+    const { r, c } = p;
+    if (!Number.isInteger(r) || !Number.isInteger(c) || r! < 0 || c! < 0 || r! >= size || c! >= size) {
+      throw new MoveError("Choose a square on the board.");
+    }
+    return { r: r!, c: c! };
+  };
+
+  switch (p.card) {
+    case "bomb":
+    case "quake": {
+      const { r, c } = square();
+      const hit: NonNullable<Move["hit"]> = cardArea(size, p.card, r, c, p.axis === "col" ? "col" : "row").filter((s) => g.board[s.r][s.c]);
+      if (!hit.length) throw new MoveError("There are no tiles there to clear.");
+      for (const s of hit) {
+        const cell = g.board[s.r][s.c]!;
+        g.bag.push(cell.b ? BLANK : cell.l);
+        s.l = cell.l;
+        g.board[s.r][s.c] = null;
+      }
+      shuffle(g.bag, opts.rng);
+      move.hit = hit;
+      move.count = hit.length;
+      break;
+    }
+    case "alchemist": {
+      const { r, c } = square();
+      const cell = g.board[r][c];
+      const letter = String(p.letter ?? "").toUpperCase();
+      if (!cell) throw new MoveError("Choose a tile on the board.");
+      if (!/^[A-Z]$/.test(letter)) throw new MoveError("Choose a new letter.");
+      if (letter === cell.l) throw new MoveError("Choose a different letter.");
+      g.board[r][c] = { ...cell, l: letter };
+      const bad = wordsThrough(g.board, r, c).filter((x) => !opts.isWord(x));
+      if (bad.length) {
+        g.board[r][c] = cell;
+        throw new MoveError(`${bad.length > 1 ? "Not valid words" : "Not a valid word"}: ${bad.join(", ")}`);
+      }
+      move.hit = [{ r, c }];
+      move.from = cell.l;
+      move.to = letter;
+      break;
+    }
+    case "thief": {
+      const tile = p.tile === BLANK ? BLANK : String(p.tile ?? "").toUpperCase();
+      const kept = takeFromRack(g.racks[seat], [tile]);
+      if (g.bag.length) {
+        const [got] = g.bag.splice(opts.rng(g.bag.length), 1);
+        g.bag.push(tile);
+        shuffle(g.bag, opts.rng);
+        g.racks[seat] = [...kept, got];
+      } else {
+        const rivals = activeSeats(g).filter((s) => s !== seat && g.racks[s].length);
+        const victim = rivals.length === 1 ? rivals[0] : p.victim;
+        if (victim === undefined || !rivals.includes(victim)) throw new MoveError("Choose who to swap with.");
+        const [got] = g.racks[victim].splice(opts.rng(g.racks[victim].length), 1);
+        g.racks[victim].push(tile);
+        g.racks[seat] = [...kept, got];
+        move.victim = victim;
+      }
+      break;
+    }
+    case "encore": w.encore = true; break;
+    default: throw new MoveError("Unknown card.");
+  }
+  w.hands[seat].splice(held, 1);
+  w.used = true;
+  g.moves.push(move);
+  return move;
+}
+
+/** What a card did, in words: "used Bomb and wiped out 5 tiles". */
+export function describeCard(m: Move, nameOf: (seat: number) => string): string {
+  const used = `used ${WILD_INFO[m.card!].name}`;
+  switch (m.card) {
+    case "bomb":
+    case "quake": return `${used} and wiped out ${m.count} tile${m.count === 1 ? "" : "s"}`;
+    case "alchemist": return `${used} and turned ${m.from} into ${m.to}`;
+    case "thief": return `${used} and swapped a tile with ${m.victim === undefined ? "the bag" : nameOf(m.victim)}`;
+    default: return `${used} for an extra turn`;
+  }
+}
+
+/** " and found a mystery card", when a play covered mystery squares. */
+export function describeFound(m: Move): string {
+  const n = m.found ?? 0;
+  const found = n ? `, found ${n === 1 ? "a mystery card" : `${n} mystery cards`}` : "";
+  return found + (m.lost ? `, lost ${m.lost === 1 ? "a card" : `${m.lost} cards`} (hand full)` : "");
 }
 
 export function applyExchange(g: GameState, seat: number, letters: string[], rng: Rng, now = Date.now()): Move {
@@ -410,6 +607,15 @@ export interface GameView {
   end?: EndSummary;
   moves: Move[];
   scorelessStreak: number;
+  wild?: WildView;
+}
+
+export interface WildView {
+  mystery: { r: number; c: number }[]; // where, not what
+  counts: number[];                    // cards held, by seat
+  hand: WildCard[];                    // mine
+  used: boolean;
+  encore: boolean;
 }
 
 /** Strips hidden information (other racks, bag order) for one player. */
@@ -435,5 +641,12 @@ export function viewFor(g: GameState, playerId: string, id: string, version: num
     end: g.end,
     moves: g.moves,
     scorelessStreak: g.scorelessStreak,
+    ...(g.wild ? { wild: {
+      mystery: g.wild.mystery.map(({ r, c }) => ({ r, c })),
+      counts: g.wild.hands.map((h) => h.length),
+      hand: mySeat >= 0 ? g.wild.hands[mySeat] : [],
+      used: g.wild.used,
+      encore: g.wild.encore,
+    } } : {}),
   };
 }

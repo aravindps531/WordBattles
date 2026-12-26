@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { BLANK, rulesFor, type Variant } from "../../shared/constants";
+import { BLANK, rulesFor, WILD_INFO, type Variant } from "../../shared/constants";
 import type { Dictionary } from "../../shared/dictionary";
-import { evaluatePlacement, MoveError, nextSeat, viewFor, type PlacedTile } from "../../shared/engine";
+import { describeFound, evaluatePlacement, MoveError, nextSeat, viewFor, type PlacedTile } from "../../shared/engine";
 import { BagCount, moveText, PreviewLine, Tile, TilesLeft } from "../Game";
 import { HowToButton, HowToPanel, useHowTo, WordsHowTo } from "../HowTo";
+import { CardCount, gained, recentHits, Reveal, useReveal, useWild, useWildGuide, WildGuide } from "../Wild";
 import { loadDictionary } from "../words";
 import { when } from "./localStore";
 import {
-  canUndo, leave, newWordsGame, passTurn, playTiles, swapTiles, undo, wordsStore, type LocalWords,
+  canUndo, leave, newWordsGame, passTurn, playTiles, swapTiles, undo, useCard, wordsStore, type LocalWords,
 } from "./localWords";
 
 interface RackItem { id: number; t: string }
@@ -71,8 +72,11 @@ function Lobby({ backHref, onOpen }: { backHref: string | null; onOpen: (id: str
         <div class="tabs" role="tablist">
           <button role="tab" aria-selected={variant === "standard"} class={`tab ${variant === "standard" ? "on" : ""}`} onClick={() => setVariant("standard")}>Word Battle</button>
           <button role="tab" aria-selected={variant === "mega"} class={`tab ${variant === "mega" ? "on" : ""}`} onClick={() => setVariant("mega")}>Mega Word Battle</button>
+          <button role="tab" aria-selected={variant === "wild"} class={`tab ${variant === "wild" ? "on" : ""}`} onClick={() => setVariant("wild")}>Mega Wild</button>
         </div>
-        <p class="muted small">{variant === "mega"
+        <p class="muted small">{variant === "wild"
+          ? "Mega rules plus 12 mystery squares hiding wildcards: Bomb, Earthquake, Thief, Alchemist and Encore."
+          : variant === "mega"
           ? "21×21 board, 8 tiles each, 225 tiles with 5 blanks. Using all 8 tiles earns 50 points."
           : "15×15 board, 7 tiles each. Using all 7 tiles earns 50 points."}</p>
         <div class="names words-names">
@@ -92,7 +96,7 @@ function Lobby({ backHref, onOpen }: { backHref: string | null; onOpen: (id: str
           Hide each player's tiles until they tap to see them (for passing the device around)
         </label>
         <p class="muted small">The starting order is drawn at random.</p>
-        <button class="btn primary wide" disabled={failed && !dict} onClick={start}>Start {variant === "mega" ? "Mega " : ""}game with {names.length} players</button>
+        <button class="btn primary wide" disabled={failed && !dict} onClick={start}>Start {variant === "wild" ? "Mega Wild " : variant === "mega" ? "Mega " : ""}game with {names.length} players</button>
       </section>
 
       {games.length > 0 && (
@@ -107,7 +111,7 @@ function Lobby({ backHref, onOpen }: { backHref: string | null; onOpen: (id: str
               return (
                 <li key={g.id} class="game-card offline-card">
                   <button class="offline-open" onClick={() => onOpen(g.id)}>
-                    <span class="gc-title">{s.variant === "mega" && <span class="mega-tag">Mega</span>} {s.names.join(", ")}</span>
+                    <span class="gc-title">{s.variant && s.variant !== "standard" && <span class="mega-tag">{s.variant === "wild" ? "Wild" : "Mega"}</span>} {s.names.join(", ")}</span>
                     <span class="gc-last muted small">{status} &middot; {s.names.map((n, i) => `${n} ${s.scores[i]}`).join(", ")} &middot; {when(g.updatedAt)}</span>
                   </button>
                   <button class="link-btn small danger" onClick={() => {
@@ -139,6 +143,7 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
   const [message, setMessage] = useState<{ kind: "error" | "info"; text: string } | null>(null);
   const { dict, failed } = useDictionary();
   const howTo = useHowTo("words");
+  const guide = useWildGuide(id, !!game.state.wild);
 
   const s = game.state;
   const rules = rulesFor(s.variant);
@@ -169,14 +174,15 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
     setPending([]); setSelected(null); setCursor(null); setSwapMode(false); setSwapSel(new Set());
   }, [version, game]);
 
-  const commit = (text?: string) => {
+  const commit = (text?: string, keepOpen = false) => {
     wordsStore.save(game);
-    setRevealed(false);
+    // An Encore keeps the turn, so the same player carries on without the cover.
+    if (!keepOpen) setRevealed(false);
     setVersion((v) => v + 1);
     setMessage(text ? { kind: "info", text } : null);
   };
   const run = (f: () => void, after?: () => string | undefined) => {
-    try { f(); commit(after?.()); } catch (e) { setMessage({ kind: "error", text: e instanceof MoveError ? e.message : String((e as Error).message) }); }
+    try { const encore = s.wild?.encore; f(); commit(after?.(), !!encore && game.state.turn === seat); } catch (e) { setMessage({ kind: "error", text: e instanceof MoveError ? e.message : String((e as Error).message) }); }
   };
 
   const lastPlay = useMemo(() => {
@@ -217,8 +223,27 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
     return true;
   };
 
+  const wild = useWild({
+    wild: showRack ? view.wild : undefined, board: s.board, rack: s.racks[seat], bagCount: s.bag.length,
+    rivals: s.names.map((name, i) => ({ seat: i, name })).filter((x) => x.seat !== seat && !s.resigned[x.seat] && s.racks[x.seat].length > 0),
+    myTurn: active, version, isWord: dict ? (w) => dict.has(w) : null,
+    onStart: () => { recall(); setSwapMode(false); setMessage(null); },
+    onUse: (play) => {
+      if (!dict && play.card === "alchemist") { setMessage({ kind: "error", text: "The word list isn't ready yet. Try again in a moment." }); return; }
+      const before = [...s.racks[seat]];
+      try {
+        useCard(game, play, (w) => !!dict?.has(w));
+        const got = play.card === "thief" ? gained(before, game.state.racks[seat])[0] ?? play.tile : null;
+        wordsStore.save(game); // same player's turn, so their tiles stay in view
+        setVersion((v) => v + 1);
+        setMessage({ kind: "info", text: `${WILD_INFO[play.card].name} used.${got ? ` You got ${got === BLANK ? "a blank" : got}.` : ""} Now play your word.` });
+      } catch (e) { setMessage({ kind: "error", text: (e as Error).message }); }
+    },
+  });
+
   const onCell = (r: number, c: number) => {
     if (!showRack || swapMode) return;
+    if (wild.onCell(r, c)) return;
     const p = pendingAt.get(`${r},${c}`);
     if (p) { setPending((ps) => ps.filter((x) => x !== p)); return; }
     if (s.board[r][c]) return;
@@ -253,18 +278,21 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
   });
 
   const who = s.names[seat];
+  const reveal = useReveal(game.id, s.wild ? s.moves : undefined, seat, showRack && !guide.open);
+  const hits = useMemo(() => (s.wild ? recentHits(s.moves, seat) : new Set<string>()), [s, version]);
+  const mystery = useMemo(() => new Set((s.wild?.mystery ?? []).map((m) => `${m.r},${m.c}`)), [s, version]);
   const play = () => {
     if (!preview?.ok || !dict) return;
     run(() => playTiles(game, preview.tiles, (w) => dict.has(w)), () => {
       const m = game.state.moves[game.state.moves.length - 1];
-      return `${who} played ${m.words?.[0]?.w} for ${m.score}${m.bingo ? ` (all ${rules.rackSize} tiles, +50)` : ""}.`;
+      return `${who} played ${m.words?.[0]?.w} for ${m.score}${m.bingo ? ` (all ${rules.rackSize} tiles, +50)` : ""}${describeFound(m)}.${game.state.status === "active" && game.state.turn === seat ? " Encore: go again!" : ""}`;
     });
   };
 
   // Keyboard support (tablets with keyboards).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!showRack || blankAt || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!showRack || blankAt || wild.aiming || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toUpperCase();
       if (/^[A-Z]$/.test(k) && cursor && isFree(cursor.r, cursor.c)) {
         const item = onRack.find((i) => i.t === k) ?? onRack.find((i) => i.t === BLANK);
@@ -301,12 +329,15 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
         <button class="back link-btn" onClick={onExit}>&larr; Saved games</button>
         <span class="top-right">
           {rules.variant === "mega" && <span class="mega-tag">Mega</span>}
+          {s.wild && <button class="btn wild-btn" onClick={guide.show}>Cards</button>}
           <BagCount n={s.bag.length} />
           {rules.size > 15 && <button class="btn zoom-btn" onClick={() => setZoomed((z) => !z)} aria-pressed={zoomed}>{zoomed ? "Fit" : "Zoom"}</button>}
           <HowToButton onClick={howTo.show} />
         </span>
       </header>
-      {howTo.open && <HowToPanel k="words" title="Word Battles" onClose={howTo.close}><WordsHowTo /></HowToPanel>}
+      {guide.open && <WildGuide onClose={guide.close} />}
+      {reveal.next && <Reveal key={reveal.next.at} move={reveal.next} seat={seat} nameOf={(i) => s.names[i]} onClose={reveal.dismiss} />}
+      {howTo.open && !guide.open && !reveal.next && <HowToPanel k="words" title="Word Battles" onClose={howTo.close}><WordsHowTo /></HowToPanel>}
 
       {!active ? (
         <div class="banner done won">
@@ -330,6 +361,7 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
               <span class="tag">{isTurn ? "Playing" : isNext ? "Next" : won ? "Winner" : s.resigned[i] ? "Left" : `#${i + 1}`}</span>
               <span class="pname">{s.names[i]}</span>
               <span class="pscore">{s.scores[i]}</span>
+              {active && s.wild && <CardCount n={s.wild.hands[i].length} />}
               {active && s.bag.length === 0 && !s.resigned[i] && <TilesLeft n={s.racks[i].length} />}
             </li>
           );
@@ -344,12 +376,14 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
             const prem = rules.premiums[r][c];
             const isCursor = cursor && cursor.r === r && cursor.c === c && !p && !cell;
             const cls = ["cell", prem ? `prem-${prem}` : "", r === rules.center && c === rules.center ? "center" : "",
-              cell ? "has-tile" : "", p ? "has-pending" : "", cell && lastTiles.has(key) ? "last" : "", isCursor ? "cursor" : ""].join(" ");
+              cell ? "has-tile" : "", p ? "has-pending" : "", !cell && mystery.has(key) ? "mystery" : "",
+              hits.has(key) ? "blast" : "", wild.area.has(key) ? "aimed" : "", cell && lastTiles.has(key) ? "last" : "", isCursor ? "cursor" : ""].join(" ");
             return (
               <button key={key} class={cls} onClick={() => onCell(r, c)} aria-label={`Row ${r + 1} column ${c + 1}`}>
                 {cell ? <Tile letter={cell.l} blank={!!cell.b} />
                   : p ? <Tile letter={p.l} blank={p.item.t === BLANK} pending />
                   : isCursor ? <span class="arrow">{cursor!.down ? "▼" : "▶"}</span>
+                  : mystery.has(key) ? <span class="prem-label">?</span>
                   : prem ? <span class="prem-label">{r === rules.center && c === rules.center ? "★" : PREMIUM_LABEL[prem]}</span>
                   : null}
               </button>
@@ -373,6 +407,7 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
           <>
             {failed && !dict && <p class="hint bad">The word list isn't saved on this device yet, so words can't be checked. Open the site once while online.</p>}
             {!failed && !dict && <p class="hint">Loading the word list...</p>}
+            {wild.panel}
             <PreviewLine preview={preview} myTurn swapMode={swapMode} swapCount={swapSel.size} hasCursor={!!cursor} />
             <div class={`rack ${swapMode ? "swapping" : ""}`} aria-label={`${who}'s tiles`} style={{ "--rack": rules.rackSize }}>
               {rack.map((item) => {

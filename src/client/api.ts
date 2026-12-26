@@ -1,11 +1,12 @@
-import type { GameView, PlacedTile } from "../shared/engine";
+import type { Variant } from "../shared/constants";
+import type { CardPlay, GameView, PlacedTile } from "../shared/engine";
 import type { ChessView, Color } from "../shared/chess";
 import type { GoColor, GoView } from "../shared/go";
 import type { SeaCpu, SeaView, Ship } from "../shared/seabattle";
 
 export interface GameSummary {
   kind: "words";
-  variant?: "standard" | "mega";
+  variant?: Variant;
   id: string;
   status: "active" | "finished";
   updatedAt: number;
@@ -83,7 +84,7 @@ export interface ChatMessage { id: number; playerId: string; name: string; body:
 export interface WatchSummary {
   id: string;
   kind: "words" | "chess" | "go" | "sea";
-  variant?: "standard" | "mega";
+  variant?: Variant;
   title: string;
   status: "active" | "finished";
   turnName: string;
@@ -156,14 +157,14 @@ export class Api {
       `/api/games/${id}${since !== undefined ? `?since=${since}` : ""}`,
     );
   }
-  createGame(playerIds: string[], variant: "standard" | "mega" = "standard", liveTries = true) {
+  createGame(playerIds: string[], variant: Variant = "standard", liveTries = true) {
     return this.req<{ id: string }>("/api/games", { method: "POST", body: JSON.stringify({ playerIds, variant, liveTries, roomId: this.room }) });
   }
   setLiveTries(gameId: string, on: boolean) {
     return this.req<GameView>(`/api/games/${gameId}/live-tries`, { method: "POST", body: JSON.stringify({ on }) });
   }
-  move(id: string, version: number, action: "play" | "pass" | "exchange" | "resign",
-    extra: { tiles?: PlacedTile[]; letters?: string[] } = {}) {
+  move(id: string, version: number, action: "play" | "pass" | "exchange" | "resign" | "card",
+    extra: { tiles?: PlacedTile[]; letters?: string[]; play?: CardPlay } = {}) {
     return this.req<GameView>(`/api/games/${id}/move`, {
       method: "POST", body: JSON.stringify({ version, action, ...extra }),
     });

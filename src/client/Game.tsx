@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { BLANK, rulesFor, TILE_POINTS } from "../shared/constants";
+import { BLANK, rulesFor, TILE_POINTS, WILD_INFO, type WildCard } from "../shared/constants";
 import type { Dictionary } from "../shared/dictionary";
-import { evaluatePlacement, MoveError, type GameView, type Move, type PlacedTile } from "../shared/engine";
+import { describeCard, describeFound, evaluatePlacement, MoveError, type CardPlay, type GameView, type Move, type PlacedTile } from "../shared/engine";
 import { Api, ApiError, type LiveTry } from "./api";
 import { ChatPanel, useChat } from "./Chat";
 import { HowToButton, HowToPanel, useHowTo, WordsHowTo } from "./HowTo";
+import { CardCount, gained, recentHits, Reveal, useReveal, useWild, useWildGuide, WildGuide } from "./Wild";
 import { loadDictionary } from "./words";
 
 interface RackItem { id: number; t: string }               // t is a letter or "?" for a blank
@@ -46,11 +47,12 @@ export function moveText(view: GameView, m: Move, mySeat: number | null): string
   switch (m.kind) {
     case "play": {
       const words = (m.words ?? []).map((w) => `${w.w} ${w.s}`).join(", ");
-      return `${who} played ${m.words?.[0]?.w} for ${m.score}${m.bingo ? " (all ${rulesFor(view.variant).rackSize} tiles, +50)" : ""}${(m.words?.length ?? 0) > 1 ? ` (${words})` : ""}`;
+      return `${who} played ${m.words?.[0]?.w} for ${m.score}${m.bingo ? ` (all ${rulesFor(view.variant).rackSize} tiles, +50)` : ""}${(m.words?.length ?? 0) > 1 ? ` (${words})` : ""}${describeFound(m)}`;
     }
     case "exchange": return `${who} swapped ${m.count} tile${m.count === 1 ? "" : "s"}`;
     case "pass": return `${who} passed`;
     case "resign": return `${who} left the game`;
+    case "card": return `${who} ${describeCard(m, (s) => (s === mySeat ? "you" : view.seats[s].name))}`;
   }
 }
 
@@ -188,6 +190,34 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
     try { applyView(await api.setLiveTries(gameId, on)); } catch (e) { setMessage({ kind: "error", text: (e as Error).message }); }
   };
   const howTo = useHowTo("words");
+  const guide = useWildGuide(gameId, !!view?.wild);
+  const reveal = useReveal(gameId, view?.wild ? view.moves : undefined, mySeat, !guide.open);
+  const hits = useMemo(() => (view?.wild ? recentHits(view.moves, mySeat) : new Set<string>()), [view, mySeat]);
+  const mystery = useMemo(() => new Set((view?.wild?.mystery ?? []).map((m) => `${m.r},${m.c}`)), [view]);
+  const useCard = async (play: CardPlay) => {
+    if (!view || busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const v = await api.move(view.id, view.version, "card", { play });
+      applyView(v);
+      const got = play.card === "thief" ? gained(view.myRack, v.myRack)[0] ?? play.tile : null;
+      setMessage({ kind: "info", text: `${WILD_INFO[play.card].name} used.${got ? ` You got ${got === BLANK ? "a blank" : got}.` : ""} Now play your word.` });
+    } catch (e) {
+      const err = e as ApiError;
+      setMessage({ kind: "error", text: err.message });
+      if (err.status === 409) { versionRef.current = undefined; await refresh(); }
+    } finally {
+      setBusy(false);
+    }
+  };
+  const wild = useWild({
+    wild: mySeat === null ? undefined : view?.wild, board: view?.board ?? [], rack: view?.myRack ?? [], bagCount: view?.bagCount ?? 0,
+    rivals: (view?.seats ?? []).map((s, i) => ({ seat: i, name: s.name, ok: i !== mySeat && !s.resigned && s.tiles > 0 })).filter((s) => s.ok),
+    myTurn: myTurn && !busy, version: view?.version ?? 0, isWord: dict ? (w) => dict.has(w) : null,
+    onStart: () => { setPending([]); setSelected(null); setCursor(null); setSwapMode(false); setMessage(null); },
+    onUse: useCard,
+  });
   const lastMove = view?.moves[view.moves.length - 1];
   const lastPlay = useMemo(() => {
     if (!view) return null;
@@ -235,6 +265,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
 
   const onCell = (r: number, c: number) => {
     if (!view || swapMode || mySeat === null) return;
+    if (wild.onCell(r, c)) return;
     const key = `${r},${c}`;
     const p = pendingAt.get(key);
     if (p) { setPending((ps) => ps.filter((x) => x !== p)); return; }
@@ -297,7 +328,11 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
       applyView(v);
       const m = v.moves[v.moves.length - 1];
       if (action === "play" && m?.kind === "play") {
-        setMessage({ kind: "info", text: `Nice! ${m.words?.[0]?.w} scored ${m.score}.` });
+        const cards = gained(view.wild?.hand ?? [], v.wild?.hand ?? []) as WildCard[];
+        setMessage({ kind: "info", text: `Nice! ${m.words?.[0]?.w} scored ${m.score}.`
+          + (cards.length ? ` You found: ${cards.map((c) => WILD_INFO[c].name).join(" and ")}!` : "")
+          + (m.lost ? " Your hand was full, so a card was lost." : "")
+          + (v.status === "active" && v.turn === v.mySeat && view.wild?.encore ? " Encore: go again!" : "") });
       }
     } catch (e) {
       pendingRef.current = pending;
@@ -312,7 +347,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
   // Keyboard support for tablets with keyboards and desktops.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!view || blankAt || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!view || blankAt || wild.aiming || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toUpperCase();
       if (/^[A-Z]$/.test(k) && cursor && isFree(cursor.r, cursor.c)) {
         const item = onRack.find((i) => i.t === k) ?? onRack.find((i) => i.t === BLANK);
@@ -356,6 +391,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
         <a class="back" href={`/p/${token}`} aria-label="All games">&larr; Games</a>
         <span class="top-right">
           {rules.variant === "mega" && <span class="mega-tag">Mega</span>}
+          {view.wild && <button class="btn wild-btn" onClick={guide.show}>Cards</button>}
           {mySeat === null && <span class="watch-tag">Watching</span>}
           <BagCount n={view.bagCount} />
           {rules.size > 15 && (
@@ -371,7 +407,9 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
         </span>
       </header>
 
-      {howTo.open && <HowToPanel k="words" title="Word Battles" onClose={howTo.close}><WordsHowTo /></HowToPanel>}
+      {guide.open && <WildGuide onClose={guide.close} />}
+      {!chatOpen && reveal.next && <Reveal key={reveal.next.at} move={reveal.next} seat={mySeat} nameOf={(s) => view.seats[s].name} onClose={reveal.dismiss} />}
+      {howTo.open && !guide.open && !reveal.next && <HowToPanel k="words" title="Word Battles" onClose={howTo.close}><WordsHowTo /></HowToPanel>}
       {chatOpen && (
         <ChatPanel messages={chat.messages} meId={meId} onSend={chat.send} onClose={() => {
           setChatOpen(false);
@@ -391,6 +429,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
               <span class="tag">{isTurn ? "Playing" : isNext ? "Next" : won ? "Winner" : s.resigned ? "Left" : `#${i + 1}`}</span>
               <span class="pname">{i === mySeat ? "You" : s.name}</span>
               <span class="pscore">{s.score}</span>
+              {view.status === "active" && view.wild && <CardCount n={view.wild.counts[i]} />}
               {view.status === "active" && view.bagCount === 0 && !s.resigned && <TilesLeft n={s.tiles} />}
             </li>
           );
@@ -411,6 +450,9 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
                 r === rules.center && c === rules.center ? "center" : "",
                 cell ? "has-tile" : "",
                 p ? "has-pending" : "",
+                !cell && mystery.has(key) ? "mystery" : "",
+                hits.has(key) ? "blast" : "",
+                wild.area.has(key) ? "aimed" : "",
                 cell && lastTiles.has(key) ? "last" : "",
                 isCursor ? "cursor" : "",
               ].join(" ");
@@ -427,6 +469,8 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
                     </span>
                   ) : isCursor ? (
                     <span class="arrow">{cursor!.down ? "▼" : "▶"}</span>
+                  ) : mystery.has(key) ? (
+                    <span class="prem-label">?</span>
                   ) : prem ? (
                     <span class="prem-label">{r === rules.center && c === rules.center ? "★" : PREMIUM_LABEL[prem]}</span>
                   ) : null}
@@ -439,6 +483,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
         <div class="panel">
           {view.status === "active" && mySeat !== null && (
             <>
+              {wild.panel}
               <PreviewLine preview={preview} myTurn={myTurn} swapMode={swapMode} swapCount={swapSel.size} hasCursor={!!cursor} />
               <div class={`rack ${swapMode ? "swapping" : ""}`} aria-label="Your tiles" style={{ "--rack": rules.rackSize }}>
                 {rack.map((item) => {

@@ -5,7 +5,7 @@
  */
 import type { Variant } from "../../shared/constants";
 import {
-  applyExchange, applyPass, applyPlay, applyResign, createGame, type GameState, type PlacedTile, type Rng,
+  applyCard, applyExchange, applyPass, applyPlay, applyResign, createGame, type CardPlay, type GameState, type PlacedTile, type Rng,
 } from "../../shared/engine";
 import { makeStore, newId, type Stored } from "./localStore";
 
@@ -42,6 +42,11 @@ export function playTiles(g: LocalWords, tiles: PlacedTile[], isWord: (w: string
 
 export function swapTiles(g: LocalWords, letters: string[], random: Rng = rng) {
   withUndo(g, () => applyExchange(g.state, g.state.turn, letters, random));
+}
+
+/** Uses a wildcard (Mega Wild). The player still has their turn afterwards. */
+export function useCard(g: LocalWords, play: CardPlay, isWord: (w: string) => boolean, random: Rng = rng) {
+  withUndo(g, () => applyCard(g.state, g.state.turn, play, { isWord, rng: random }));
 }
 
 export function passTurn(g: LocalWords) {

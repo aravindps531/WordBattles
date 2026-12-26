@@ -62,7 +62,7 @@ export function fullBag(): string[] {
 
 // ------------------------------------------------------------------ variants
 
-export type Variant = "standard" | "mega";
+export type Variant = "standard" | "mega" | "wild";
 export type AnyPremium = Premium | "QW" | "QL";
 
 export interface Rules {
@@ -112,6 +112,27 @@ function mirror(size: number, octant: [number, number, AnyPremium][]): AnyPremiu
   return g;
 }
 
+// ------------------------------------------------------------------ Mega Wild cards
+
+export type WildCard = "bomb" | "quake" | "thief" | "alchemist" | "encore";
+
+/** One card per mystery square. Only three clear tiles, so a game can't be reset forever. */
+export const WILD_DECK: WildCard[] = [
+  "bomb", "bomb", "quake",
+  "thief", "thief", "thief",
+  "alchemist", "alchemist", "alchemist",
+  "encore", "encore", "encore",
+];
+export const WILD_HAND_LIMIT = 2;
+
+export const WILD_INFO: Record<WildCard, { name: string; text: string }> = {
+  bomb: { name: "Bomb", text: "Wipe out a 3×3 area. The tiles go back in the bag." },
+  quake: { name: "Earthquake", text: "Clear a whole row or column. The tiles go back in the bag." },
+  thief: { name: "Thief", text: "Swap one of your tiles for a random one from the bag. If the bag is empty, you swap with an opponent." },
+  alchemist: { name: "Alchemist", text: "Change one letter on the board. The words it's in must still be valid." },
+  encore: { name: "Encore", text: "Play a word, then take another turn straight away." },
+};
+
 export const RULES: Record<Variant, Rules> = {
   standard: {
     variant: "standard", name: "Word Battle", size: BOARD_SIZE, center: CENTER, rackSize: RACK_SIZE,
@@ -119,6 +140,10 @@ export const RULES: Record<Variant, Rules> = {
   },
   mega: {
     variant: "mega", name: "Mega Word Battle", size: 21, center: 10, rackSize: 8,
+    bingoBonus: 50, premiums: mirror(21, MEGA_OCTANT), tileCounts: MEGA_TILE_COUNTS,
+  },
+  wild: {
+    variant: "wild", name: "Mega Wild", size: 21, center: 10, rackSize: 8,
     bingoBonus: 50, premiums: mirror(21, MEGA_OCTANT), tileCounts: MEGA_TILE_COUNTS,
   },
 };
