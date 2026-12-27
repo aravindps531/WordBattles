@@ -13,6 +13,7 @@ import * as Go from "../shared/go";
 import * as Poker from "../shared/poker";
 import * as Sea from "../shared/seabattle";
 import * as Gin from "../shared/gin";
+import * as Rummy from "../shared/rummy";
 import { sendPush, type VapidKeys } from "./webpush";
 
 export interface Env {
@@ -194,9 +195,10 @@ async function removeFromRoom(env: Env, roomId: string, playerId: string) {
       else if (st.kind === "go") { const g = st as Go.GoState; const c = Go.colorOf(g, playerId); if (c) Go.resign(g, c); }
       else if (st.kind === "sea") { const g = st as Sea.SeaState; const s = Sea.seatOf(g, playerId); if (s !== null) Sea.resign(g, s); }
       else if (st.kind === "gin") { const g = st as Gin.GinState; const s = Gin.seatOf(g, playerId); if (s !== null) Gin.resign(g, s); }
+      else if (st.kind === "rummy") { const g = st as Rummy.RummyState; const s = Rummy.seatOf(g, playerId); if (s !== null) Rummy.leave(g, s, rng); }
       else { const g = st as GameState; const seat = g.seats.indexOf(playerId); if (seat >= 0 && !g.resigned[seat]) applyResign(g, seat); }
     } catch { /* already over */ }
-    const done = st.kind === "go" ? (st as Go.GoState).phase === "finished" : st.kind === "sea" || st.kind === "gin" ? (st as Sea.SeaState | Gin.GinState).phase === "finished"
+    const done = st.kind === "go" ? (st as Go.GoState).phase === "finished" : st.kind === "sea" || st.kind === "gin" || st.kind === "rummy" ? (st as Sea.SeaState | Gin.GinState | Rummy.RummyState).phase === "finished"
       : (st as { status?: string }).status === "finished";
     await env.DB.prepare("UPDATE games SET state = ?, version = version + 1, status = ?, updated_at = ? WHERE id = ?")
       .bind(JSON.stringify(st), done ? "finished" : "active", now, row.id).run();
@@ -456,9 +458,34 @@ function ginLast(g: Gin.GinState): string | null {
   return (g.deal && Gin.describeLast(g.deal.log, names)) ?? (last ? Gin.describeDeal(last, names) : null);
 }
 
+function rummySummary(row: GameRow, g: Rummy.RummyState, playerId: string) {
+  const seat = Rummy.seatOf(g, playerId)!;
+  return {
+    id: row.id,
+    kind: "rummy" as const,
+    status: g.phase === "finished" ? "finished" as const : "active" as const,
+    updatedAt: row.updated_at,
+    others: g.players.filter((_, s) => s !== seat).map((p) => p.name),
+    dealNo: g.deal?.no ?? g.results.length,
+    deals: g.deals,
+    myTurn: g.deal?.turn === seat,
+    left: g.out[seat],
+    turnName: g.deal ? g.players[g.deal.turn].name : "",
+    scores: g.players.map((p, s) => ({ name: s === seat ? "You" : p.name, score: g.scores[s] })),
+    lastMove: rummyLast(g),
+    winnerIsMe: g.winners ? g.winners.includes(seat) : null,
+    endText: g.phase === "finished" ? Rummy.describeEnd(g) : null,
+  };
+}
+
+function rummyLast(g: Rummy.RummyState): string | null {
+  const names = g.players.map((p) => p.name), last = g.results[g.results.length - 1];
+  return (g.deal && Rummy.describeLast(g.deal.log, names)) ?? (last ? Rummy.describeDeal(last, names) : null);
+}
+
 /** A short description of any game, for people watching rather than playing. */
 function watchSummary(row: GameRow) {
-  const parsed = JSON.parse(row.state) as GameState | ChessState | Go.GoState | Sea.SeaState | Gin.GinState;
+  const parsed = JSON.parse(row.state) as GameState | ChessState | Go.GoState | Sea.SeaState | Gin.GinState | Rummy.RummyState;
   const base = { id: row.id, updatedAt: row.updated_at };
   if ((parsed as ChessState).kind === "chess") {
     const g = parsed as ChessState;
@@ -478,6 +505,17 @@ function watchSummary(row: GameRow) {
       status: g.phase === "finished" ? "finished" : "active", turnName: g.phase === "scoring" ? "Counting" : Go.playerOf(g, Go.turnOf(g)).name,
       lastMove: last ? `${Go.playerOf(g, last.color).name} ${last.point === null ? "passed" : `played ${Go.pointName(g.size, last.point)}`}` : null,
       endText: g.phase === "finished" ? Go.describeGoEnd(g) : null,
+    };
+  }
+  if ((parsed as Rummy.RummyState).kind === "rummy") {
+    const g = parsed as Rummy.RummyState;
+    return {
+      ...base, kind: "rummy" as const, title: g.players.map((p) => p.name).join(", "),
+      status: g.phase === "finished" ? "finished" as const : "active" as const,
+      turnName: g.deal ? g.players[g.deal.turn].name : "",
+      scores: g.players.map((p, i) => ({ name: p.name, score: g.scores[i] })),
+      lastMove: rummyLast(g),
+      endText: g.phase === "finished" ? Rummy.describeEnd(g) : null,
     };
   }
   if ((parsed as Gin.GinState).kind === "gin") {
@@ -514,9 +552,10 @@ function watchSummary(row: GameRow) {
 }
 
 function summary(row: GameRow, playerId: string) {
-  const parsed = JSON.parse(row.state) as GameState | ChessState | Go.GoState | Sea.SeaState | Gin.GinState;
+  const parsed = JSON.parse(row.state) as GameState | ChessState | Go.GoState | Sea.SeaState | Gin.GinState | Rummy.RummyState;
   if ((parsed as Sea.SeaState).kind === "sea") return seaSummary(row, parsed as Sea.SeaState, playerId);
   if ((parsed as Gin.GinState).kind === "gin") return ginSummary(row, parsed as Gin.GinState, playerId);
+  if ((parsed as Rummy.RummyState).kind === "rummy") return rummySummary(row, parsed as Rummy.RummyState, playerId);
   if ((parsed as ChessState).kind === "chess") return chessSummary(row, parsed as ChessState, playerId);
   if ((parsed as Go.GoState).kind === "go") return goSummary(row, parsed as Go.GoState, playerId);
   const g = parsed as GameState;
@@ -1078,6 +1117,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   if (path === "/api/go" || path.startsWith("/api/go/")) return handleGo(req, env, ctx, url, me);
   if (path === "/api/sea" || path.startsWith("/api/sea/")) return handleSea(req, env, ctx, url, me);
   if (path === "/api/gin" || path.startsWith("/api/gin/")) return handleGin(req, env, ctx, url, me);
+  if (path === "/api/rummy" || path.startsWith("/api/rummy/")) return handleRummy(req, env, ctx, url, me);
 
   // Lets the client preview words without shipping the full list (fallback path).
   if (path === "/api/words/check" && method === "POST") {
@@ -1223,8 +1263,8 @@ async function handleChat(
       "SELECT player_id FROM game_players WHERE game_id = ? AND player_id != ?",
     ).bind(gameId, me.id).all<{ player_id: string }>();
     const kind = await env.DB.prepare("SELECT kind, room_id FROM games WHERE id = ?").bind(gameId).first<{ kind: string; room_id: string }>();
-    const seg = kind?.kind === "chess" ? "c" : kind?.kind === "go" ? "go" : kind?.kind === "sea" ? "sea" : kind?.kind === "gin" ? "gin" : "g";
-    const label = kind?.kind === "chess" ? "Chess" : kind?.kind === "go" ? "Go" : kind?.kind === "sea" ? "Sea Battle" : kind?.kind === "gin" ? "Gin Rummy" : "Word Battles";
+    const seg = kind?.kind === "chess" ? "c" : kind?.kind === "go" ? "go" : kind?.kind === "sea" ? "sea" : kind?.kind === "gin" ? "gin" : kind?.kind === "rummy" ? "rummy" : "g";
+    const label = kind?.kind === "chess" ? "Chess" : kind?.kind === "go" ? "Go" : kind?.kind === "sea" ? "Sea Battle" : kind?.kind === "gin" ? "Gin Rummy" : kind?.kind === "rummy" ? "Indian Rummy" : "Word Battles";
     const preview = clean.length > 140 ? `${clean.slice(0, 137)}...` : clean;
     ctx.waitUntil(notify(env, url.origin, others.map((o) => o.player_id), (p) => ({
       title: `${me.name} (${label} chat)`,
@@ -1721,6 +1761,115 @@ async function handleGin(req: Request, env: Env, ctx: ExecutionContext, url: URL
   throw new HttpError(404, "Not found.");
 }
 
+// ------------------------------------------------------------------ indian rummy
+
+async function saveRummy(env: Env, row: GameRow, g: Rummy.RummyState): Promise<boolean> {
+  const res = await env.DB.prepare(
+    "UPDATE games SET state = ?, version = version + 1, status = ?, updated_at = ? WHERE id = ? AND version = ?",
+  ).bind(JSON.stringify(g), g.phase === "finished" ? "finished" : "active", Date.now(), row.id, row.version).run();
+  return !!res.meta.changes;
+}
+
+/** Tells people what matters to them: the game or a deal has ended, or it's now their turn. */
+async function notifyRummy(env: Env, origin: string, row: GameRow, g: Rummy.RummyState, was: { deals: number; turn: string | null }, me: Player) {
+  const names = g.players.map((p) => p.name), others = g.players.filter((_, s) => !g.out[s]).map(Rummy.sideId).filter((x): x is string => !!x && x !== me.id);
+  const next = g.deal ? Rummy.sideId(g.players[g.deal.turn]) : null;
+  const send = (ids: string[], title: string, text: (id: string) => string) =>
+    notify(env, origin, ids, (p) => ({ title, body: text(p.id), url: `/p/${p.token}/rummy/${row.id}`, tag: `rummy-${row.id}` }), row.room_id);
+  if (g.phase === "finished") return send(others, "Indian Rummy: game over", () => Rummy.describeEnd(g));
+  if (g.results.length > was.deals) {
+    return send(others, "Indian Rummy: deal over", (id) =>
+      `${Rummy.describeDeal(g.results[g.results.length - 1], names)} ${id === next ? "The next hand is dealt and it's your turn." : "The next hand is dealt."}`);
+  }
+  if (next && next !== was.turn && next !== me.id) return send([next], "Your turn (Indian Rummy)", () => rummyLast(g) ?? "");
+}
+const rummyWas = (g: Rummy.RummyState) => ({ deals: g.results.length, turn: g.deal ? Rummy.sideId(g.players[g.deal.turn]) : null });
+
+async function handleRummy(req: Request, env: Env, ctx: ExecutionContext, url: URL, me: Player): Promise<Response> {
+  const path = url.pathname;
+  const method = req.method;
+  const origin = url.origin;
+
+  if (path === "/api/rummy" && method === "POST") {
+    const input = await body<{ playerIds?: string[]; cpus?: number; deals?: number; roomId?: string }>(req);
+    const roomId = await requireRoomMember(env, input.roomId, me.id);
+    const cpus = Number(input.cpus ?? 0);
+    if (!Number.isInteger(cpus) || cpus < 0 || cpus > Rummy.MAX_CPUS) throw new HttpError(400, `There can be up to ${Rummy.MAX_CPUS} computer players.`);
+    const ids = [...new Set([me.id, ...(Array.isArray(input.playerIds) ? input.playerIds : [])])];
+    if (ids.length + cpus < 2 || ids.length + cpus > Rummy.MAX_PLAYERS) throw new HttpError(400, `Indian rummy is for 2 to ${Rummy.MAX_PLAYERS} players.`);
+    const { results } = await env.DB.prepare(`SELECT id, name FROM players WHERE id IN (${ids.map(() => "?").join(",")})`)
+      .bind(...ids).all<{ id: string; name: string }>();
+    if (results.length !== ids.length) throw new HttpError(400, "Unknown player.");
+    await requireAllInRoom(env, roomId, ids);
+    const people = ids.map((id) => { const p = results.find((r) => r.id === id)!; return { id: p.id, name: p.name }; });
+    const g = Rummy.createRummy([...people, ...Rummy.CPU_NAMES.slice(0, cpus).map((name) => ({ cpu: true as const, name }))], Number(input.deals), rng);
+    Rummy.runCpus(g, rng);
+    const id = randomId(8);
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO games (id, state, version, status, created_by, created_at, updated_at, kind, room_id) VALUES (?, ?, 0, 'active', ?, ?, ?, 'rummy', ?)")
+        .bind(id, JSON.stringify(g), me.id, now, now, roomId),
+      ...people.map((p, seat) => env.DB.prepare("INSERT INTO game_players (game_id, player_id, seat) VALUES (?, ?, ?)").bind(id, p.id, seat)),
+    ]);
+    const first = g.players[g.deal!.turn];
+    ctx.waitUntil(notify(env, origin, ids.slice(1), (p) => ({
+      title: `New Indian Rummy game from ${me.name}`,
+      body: `${g.players.length} players, ${g.deals} deal${g.deals === 1 ? "" : "s"}. ${Rummy.sideId(first) === p.id ? "It's your turn!" : `${first.name} is to play.`}`,
+      url: `/p/${p.token}/rummy/${id}`,
+      tag: `rummy-${id}`,
+    }), roomId));
+    return json({ id }, 201);
+  }
+
+  let m = /^\/api\/rummy\/([\w-]+)$/.exec(path);
+  if (m && method === "GET") {
+    let row = await loadGame(env, m[1]);
+    await requireCanView(env, me, row);
+    if (row.kind !== "rummy") throw new HttpError(404, "Game not found.");
+    const g = JSON.parse(row.state) as Rummy.RummyState;
+    if (Rummy.cpuToAct(g)) {
+      // The computers had more to play than fits in one request, so whoever is looking moves them along.
+      const was = rummyWas(g);
+      Rummy.runCpus(g, rng);
+      if (await saveRummy(env, row, g)) {
+        ctx.waitUntil(notifyRummy(env, origin, row, g, was, me));
+        return json({ ...Rummy.rummyViewFor(g, me.id, row.id, row.version + 1), roomTitle: await roomTitle(env, row.room_id) });
+      }
+      row = await loadGame(env, m[1]); // someone else's request got there first
+    }
+    const since = url.searchParams.get("since");
+    if (since !== null && Number(since) === row.version) return json({ unchanged: true, version: row.version });
+    return json({ ...Rummy.rummyViewFor(JSON.parse(row.state), me.id, row.id, row.version), roomTitle: await roomTitle(env, row.room_id) });
+  }
+
+  m = /^\/api\/rummy\/([\w-]+)\/action$/.exec(path);
+  if (m && method === "POST") {
+    const input = await body<{ version?: number; action?: string; card?: string }>(req);
+    const row = await loadGame(env, m[1]);
+    if (row.kind !== "rummy") throw new HttpError(404, "Game not found.");
+    const g = JSON.parse(row.state) as Rummy.RummyState;
+    const seat = Rummy.seatOf(g, me.id);
+    if (seat === null) throw new HttpError(403, "You are not in this game.");
+    if (input.version !== row.version) throw new HttpError(409, "The game changed since you loaded it. Refreshing...");
+    const was = rummyWas(g);
+    switch (input.action) {
+      case "take": Rummy.take(g, seat); break;
+      case "draw": Rummy.draw(g, seat, rng); break;
+      case "discard": Rummy.discard(g, seat, input.card); break;
+      case "declare": Rummy.declare(g, seat, input.card, rng); break;
+      case "drop": Rummy.drop(g, seat, rng); break;
+      case "leave": Rummy.leave(g, seat, rng); break;
+      default: throw new HttpError(400, "Unknown action.");
+    }
+    Rummy.runCpus(g, rng);
+    if (!(await saveRummy(env, row, g))) throw new HttpError(409, "The game changed at the same time. Please try again.");
+    ctx.waitUntil(notifyRummy(env, origin, row, g, was, me));
+    return json(Rummy.rummyViewFor(g, me.id, row.id, row.version + 1));
+  }
+
+  throw new HttpError(404, "Not found.");
+}
+
 /** Serves the app shell for personal links, pointing at a per-player manifest
  *  so "Add to Home Screen" opens straight into that person's link. */
 async function serveShell(req: Request, env: Env, token: string): Promise<Response> {
@@ -1753,7 +1902,7 @@ export default {
       return env.ASSETS.fetch(req);
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message }, e.status);
-      if (e instanceof MoveError || e instanceof ChessError || e instanceof Go.GoError || e instanceof Sea.SeaError || e instanceof Poker.PokerError || e instanceof Gin.GinError) return json({ error: e.message }, 422);
+      if (e instanceof MoveError || e instanceof ChessError || e instanceof Go.GoError || e instanceof Sea.SeaError || e instanceof Poker.PokerError || e instanceof Gin.GinError || e instanceof Rummy.RummyError) return json({ error: e.message }, 422);
       console.error(e);
       return json({ error: "Something went wrong. Please try again." }, 500);
     }

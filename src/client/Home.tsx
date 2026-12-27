@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { Api, type ManagedRoom, type RoomMember, type AnySummary, type ChessSummary, type GameSummary, type GinSummary, type GoSummary, type MeResponse, type SeaSummary, type WatchSummary } from "./api";
+import { Api, type ManagedRoom, type RoomMember, type AnySummary, type ChessSummary, type GameSummary, type GinSummary, type RummySummary, type GoSummary, type MeResponse, type SeaSummary, type WatchSummary } from "./api";
+import { DEAL_CHOICES, MAX_CPUS, MAX_PLAYERS } from "../shared/rummy";
 import type { Variant } from "../shared/constants";
 import { enablePush, isIOS, isStandalone, pushState, syncSubscription, type PushState } from "./push";
 
@@ -130,7 +131,7 @@ export function HomePage({ api, token }: { api: Api; token: string }) {
 }
 
 function NewGame({ api, token, family }: { api: Api; token: string; family: { id: string; name: string }[] }) {
-  const [kind, setKind] = useState<"words" | "chess" | "go" | "sea" | "gin">("words");
+  const [kind, setKind] = useState<"words" | "chess" | "go" | "sea" | "gin" | "rummy">("words");
   const [seaSize, setSeaSize] = useState<8 | 10>(10);
   const [wordVariant, setWordVariant] = useState<Variant>("standard");
   const [liveTries, setLiveTries] = useState(true);
@@ -178,6 +179,17 @@ function NewGame({ api, token, family }: { api: Api; token: string; family: { id
       location.href = `/p/${token}/gin/${id}`;
     } catch (e) { alert((e as Error).message); setCreating(false); }
   };
+  const [rummyWith, setRummyWith] = useState<Set<string>>(new Set());
+  const [cpus, setCpus] = useState(0);
+  const [deals, setDeals] = useState<number>(3);
+  const table = 1 + rummyWith.size + cpus;
+  const startRummy = async () => {
+    setCreating(true);
+    try {
+      const { id } = await api.createRummy({ playerIds: [...rummyWith], cpus, deals });
+      location.href = `/p/${token}/rummy/${id}`;
+    } catch (e) { alert((e as Error).message); setCreating(false); }
+  };
   const maxHandicap = goSize === 9 ? 5 : 9;
   const startSea = async () => {
     setCreating(true);
@@ -190,12 +202,13 @@ function NewGame({ api, token, family }: { api: Api; token: string; family: { id
   return (
     <section class="card">
       <h2>Start a new game</h2>
-      <div class="tabs" role="tablist">
+      <div class="tabs kinds" role="tablist">
         <button role="tab" aria-selected={kind === "words"} class={`tab ${kind === "words" ? "on" : ""}`} onClick={() => setKind("words")}>Word Battles</button>
         <button role="tab" aria-selected={kind === "chess"} class={`tab ${kind === "chess" ? "on" : ""}`} onClick={() => { setKind("chess"); }}>Chess</button>
         <button role="tab" aria-selected={kind === "go"} class={`tab ${kind === "go" ? "on" : ""}`} onClick={() => { setKind("go"); if (opponent === "cpu") setOpponent(""); }}>Go</button>
         <button role="tab" aria-selected={kind === "sea"} class={`tab ${kind === "sea" ? "on" : ""}`} onClick={() => setKind("sea")}>Sea Battle</button>
         <button role="tab" aria-selected={kind === "gin"} class={`tab ${kind === "gin" ? "on" : ""}`} onClick={() => setKind("gin")}>Gin Rummy</button>
+        <button role="tab" aria-selected={kind === "rummy"} class={`tab ${kind === "rummy" ? "on" : ""}`} onClick={() => setKind("rummy")}>Indian Rummy</button>
       </div>
 
       {kind === "words" ? (
@@ -236,6 +249,40 @@ function NewGame({ api, token, family }: { api: Api; token: string; family: { id
             <a class="offline-link" href="/offline-words">Play on one device, passing it around (works without internet) &rarr;</a>
           </>
         )
+      ) : kind === "rummy" ? (
+        <>
+          <p class="muted small">Pick who's playing: 2 to {MAX_PLAYERS} at the table, counting you and any computers.</p>
+          <div class="pick">
+            {family.map((p) => (
+              <label key={p.id} class={`chip ${rummyWith.has(p.id) ? "on" : ""}`}>
+                <input type="checkbox" checked={rummyWith.has(p.id)} disabled={!rummyWith.has(p.id) && table >= MAX_PLAYERS}
+                  onChange={() => setRummyWith((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; })} />
+                {p.name}
+              </label>
+            ))}
+          </div>
+          <p class="muted small">Computer players</p>
+          <div class="pick">
+            {Array.from({ length: MAX_CPUS + 1 }, (_, n) => (
+              <label key={n} class={`chip ${cpus === n ? "on" : ""}`}>
+                <input type="radio" name="rcpu" checked={cpus === n} disabled={1 + rummyWith.size + n > MAX_PLAYERS} onChange={() => setCpus(n)} />
+                {n || "None"}
+              </label>
+            ))}
+          </div>
+          <p class="muted small">Deals (the lowest total at the end wins)</p>
+          <div class="pick">
+            {DEAL_CHOICES.map((n) => (
+              <label key={n} class={`chip ${deals === n ? "on" : ""}`}>
+                <input type="radio" name="rdeals" checked={deals === n} onChange={() => setDeals(n)} />
+                {n}
+              </label>
+            ))}
+          </div>
+          <button class="btn primary wide" disabled={table < 2 || creating} onClick={startRummy}>
+            {creating ? "Starting..." : `Start Indian Rummy${table > 1 ? ` with ${table} players` : ""}`}
+          </button>
+        </>
       ) : kind === "gin" ? (
         <>
           <p class="muted small">Play against</p>
@@ -385,15 +432,15 @@ function Section({ title, games, token, meId }: { title: string; games: AnySumma
       <h2 class="section-title">{title}</h2>
       <ul class="games">
         {games.map((g) => (
-          <li key={g.id}>{g.kind === "gin" ? <GinCard g={g as GinSummary & { unreadChat?: number }} token={token} /> : g.kind === "sea" ? <SeaCard g={g as SeaSummary & { unreadChat?: number }} token={token} /> : g.kind === "go" ? <GoCard g={g as GoSummary & { unreadChat?: number }} token={token} /> : g.kind === "chess" ? <ChessCard g={g as ChessSummary & { unreadChat?: number }} token={token} /> : <WordsCard g={g as GameSummary & { unreadChat?: number }} token={token} meId={meId} />}</li>
+          <li key={g.id}>{g.kind === "rummy" ? <RummyCard g={g as RummySummary & { unreadChat?: number }} token={token} /> : g.kind === "gin" ? <GinCard g={g as GinSummary & { unreadChat?: number }} token={token} /> : g.kind === "sea" ? <SeaCard g={g as SeaSummary & { unreadChat?: number }} token={token} /> : g.kind === "go" ? <GoCard g={g as GoSummary & { unreadChat?: number }} token={token} /> : g.kind === "chess" ? <ChessCard g={g as ChessSummary & { unreadChat?: number }} token={token} /> : <WordsCard g={g as GameSummary & { unreadChat?: number }} token={token} meId={meId} />}</li>
         ))}
       </ul>
     </section>
   );
 }
 
-const KIND_LABEL = { words: "Word Battle", chess: "Chess", go: "Go", sea: "Sea Battle", gin: "Gin Rummy" } as const;
-const KIND_PATH = { words: "g", chess: "c", go: "go", sea: "sea", gin: "gin" } as const;
+const KIND_LABEL = { words: "Word Battle", chess: "Chess", go: "Go", sea: "Sea Battle", gin: "Gin Rummy", rummy: "Indian Rummy" } as const;
+const KIND_PATH = { words: "g", chess: "c", go: "go", sea: "sea", gin: "gin", rummy: "rummy" } as const;
 
 function FamilyGames({ games, token, roomName }: { games: WatchSummary[]; token: string; roomName: string }) {
   const active = games.filter((g) => g.status === "active");
@@ -423,6 +470,24 @@ function FamilyGames({ games, token, roomName }: { games: WatchSummary[]; token:
         ))}
       </ul>
     </details>
+  );
+}
+
+function RummyCard({ g, token }: { g: RummySummary & { unreadChat?: number }; token: string }) {
+  const status = g.status === "finished" ? (g.winnerIsMe ? "You won" : "Finished") : g.left ? "You left" : g.myTurn ? "Your turn" : `${g.turnName}'s turn`;
+  return (
+    <a class={`game-card ${g.myTurn ? "mine" : ""}`} href={`/p/${token}/rummy/${g.id}`}>
+      <div class="gc-head">
+        <span class="gc-title"><span class="kind-icon" aria-hidden="true">&#9829;&#xFE0E;</span> Indian Rummy with {g.others.join(", ")}</span>
+        <span class={`gc-status ${g.myTurn ? "mine" : ""}`}>{status}</span>
+      </div>
+      <div class="gc-scores">
+        {g.scores.map((s) => <span key={s.name}>{s.name} <b>{s.score}</b></span>)}
+        <span>Deal {g.dealNo} of {g.deals}</span>
+      </div>
+      {(g.endText || g.lastMove) && <div class="gc-last muted small">{g.endText ?? g.lastMove} &middot; {relTime(g.updatedAt)}</div>}
+      {!!g.unreadChat && <div class="gc-chat">{g.unreadChat} new message{g.unreadChat > 1 ? "s" : ""}</div>}
+    </a>
   );
 }
 

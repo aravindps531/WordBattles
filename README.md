@@ -1,6 +1,6 @@
 # Sarathys' Game Room
 
-Private family games built to be played a few moves a day across time zones: **Word Battles** (2 to 4 players), **Chess** (against family or the computer), **Go**, **Sea Battle** and **Gin Rummy**. Each game has a "How to play" guide that opens the first time (players can hide it; the ? button brings it back).
+Private family games built to be played a few moves a day across time zones: **Word Battles** (2 to 4 players), **Chess** (against family or the computer), **Go**, **Sea Battle**, **Gin Rummy** and **Indian Rummy** (2 to 6 players). Each game has a "How to play" guide that opens the first time (players can hide it; the ? button brings it back).
 
 ## Rooms
 
@@ -47,6 +47,14 @@ Every family member can watch games they aren't playing in ("Family games to wat
 - The next hand is dealt as soon as one ends; each player sees how the last one finished when they next open the game.
 - The deck and the other hand never leave the server until the deal ends. Cards picked up from the pile, and all discards, stay visible to both, since games can last days.
 - The computer (`src/shared/ginbot.ts`) sees only what a person in its seat could.
+
+## Indian Rummy
+
+- 13 cards, two decks with two printed jokers plus a wild rank each deal; 2 to 6 players, up to three of them computers; 1, 3 or 6 deals, lowest total wins.
+- `arrange` in `src/shared/rummy.ts` finds the cheapest legal grouping exactly (checked against a slow brute-force search in the tests), so a wrong declaration isn't possible.
+- Drops cost 20 before your first draw and 40 later. Losing costs 80 at most. Someone who never had a turn pays at most 20. Jokers can't be picked from the open pile, except as the first card turned up.
+- When the deck runs out, the open pile is shuffled back in. Leaving mid-game is allowed; it ends when one player, or only computers, remain.
+- Computers play at most `CPU_TURNS` turns per request (Worker CPU time is limited); whoever has the game open moves them along after that.
 
 ## Sea Battle
 

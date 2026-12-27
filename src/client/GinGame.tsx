@@ -1,3 +1,4 @@
+import type { JSX } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   bestMelds, bySuit, cardText, deadwood, describeDeal, describeLast, isCpu, KNOCK_MAX, other, sideId, TARGET,
@@ -11,8 +12,8 @@ import { CardFace } from "./Poker";
 const POLL_MS = 8000;
 type Action = "pass" | "take" | "draw" | "discard" | "knock" | "resign";
 
-const read = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
-const write = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+export const read = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
+export const write = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
 
 /** Melds first, then the leftovers by suit. */
 function tidy(hand: Card[]): Card[] {
@@ -21,7 +22,7 @@ function tidy(hand: Card[]): Card[] {
 }
 
 /** The order someone has put their cards in, kept on this device for the length of a deal. */
-function useArrangement(key: string, hand: Card[] | null) {
+export function useArrangement(key: string, hand: Card[] | null, tidy: (hand: Card[]) => Card[]) {
   const [order, setOrder] = useState<Card[]>([]);
   const loaded = useRef("");
   useEffect(() => {
@@ -45,8 +46,8 @@ function useArrangement(key: string, hand: Card[] | null) {
 }
 
 /** Your cards. Tap to choose one; drag to rearrange. */
-function Hand({ cards, groups, selected, fresh, canPick, onPick, onArrange }: {
-  cards: Card[]; groups: Map<Card, number>; selected: Card | null; fresh: Card | null; canPick: boolean;
+export function Hand({ cards, groups, selected, fresh, canPick, onPick, onArrange, face = (c) => <CardFace c={c} /> }: {
+  cards: Card[]; groups: Map<Card, string>; face?: (c: Card) => JSX.Element; selected: Card | null; fresh: Card | null; canPick: boolean;
   onPick: (c: Card) => void; onArrange: (next: Card[]) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -103,17 +104,17 @@ function Hand({ cards, groups, selected, fresh, canPick, onPick, onArrange }: {
       <div class="gin-hand" ref={box} role="group" aria-label="Your cards">
         {cards.map((c, i) => (
           <button key={c} class={[
-            "gin-card", groups.has(c) ? `meld m${groups.get(c)! % 3}` : "", selected === c ? "sel" : "", fresh === c ? "fresh" : "",
+            "gin-card", groups.get(c) ?? "", selected === c ? "sel" : "", fresh === c ? "fresh" : "",
             drag?.c === c ? "lifted" : "", drag && drag.to === i ? "drop-before" : "", drag && drag.to === cards.length && i === cards.length - 1 ? "drop-after" : "",
           ].join(" ")} aria-pressed={selected === c} aria-disabled={!canPick}
             onPointerDown={(e) => { if (e.button === 0) start.current = { c, x: e.clientX, y: e.clientY, id: e.pointerId, moved: false }; }}
             onClick={() => { if (!suppress.current) onPick(c); }}>
-            <CardFace c={c} />
+            {face(c)}
             {fresh === c && <span class="new-tag">New</span>}
           </button>
         ))}
       </div>
-      {drag && <div class="gin-ghost" style={{ left: `${drag.x}px`, top: `${drag.y}px` }}><CardFace c={drag.c} /></div>}
+      {drag && <div class="gin-ghost" style={{ left: `${drag.x}px`, top: `${drag.y}px` }}>{face(drag.c)}</div>}
     </>
   );
 }
@@ -196,14 +197,14 @@ export function GinPage({ api, token, gameId }: { api: Api; token: string; gameI
   const chat = useChat(api, gameId, meId, chatOpen && !vsCpu);
   const deal = view?.deal ?? null;
   const hand = deal?.hand ?? null;
-  const { order, save } = useArrangement(`swb-gin-hand-${gameId}-${deal?.no ?? 0}`, hand);
+  const { order, save } = useArrangement(`swb-gin-hand-${gameId}-${deal?.no ?? 0}`, hand, tidy);
   const picking = !!view?.myTurn && deal?.step === "discard";
   const chosen = picking && selected && hand?.includes(selected) && selected !== deal!.took ? selected : null;
 
   // Groups and points are for the ten cards you'd be left with.
   const kept = useMemo(() => (hand ? hand.filter((c) => c !== chosen) : []), [hand?.join(), chosen]);
   const melded = useMemo(() => bestMelds(kept), [kept]);
-  const groups = useMemo(() => new Map(melded.melds.flatMap((m, i) => m.map((c) => [c, i] as const))), [melded]);
+  const groups = useMemo(() => new Map(melded.melds.flatMap((m, i) => m.map((c) => [c, `meld m${i}`] as const))), [melded]);
   const couldKnock = useMemo(
     () => picking && hand!.some((c) => c !== deal!.took && deadwood(hand!.filter((x) => x !== c)) <= KNOCK_MAX), [picking, hand?.join()]);
 
@@ -272,7 +273,7 @@ export function GinPage({ api, token, gameId }: { api: Api; token: string; gameI
         <span class="top-right">
           <span class="muted small">Gin Rummy</span>
           {watching && <span class="watch-tag">Watching</span>}
-          <HowToButton onClick={howTo.show} />
+          <HowToButton onClick={howTo.show} label="Rules" />
           {!vsCpu && !watching && (
             <button class="btn chat-btn" onClick={() => setChatOpen(true)} aria-label={chat.unread ? `Chat, ${chat.unread} unread` : "Chat"}>
               Chat{chat.unread > 0 && <span class="badge">{chat.unread}</span>}

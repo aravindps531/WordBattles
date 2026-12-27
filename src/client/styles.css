@@ -774,3 +774,29 @@ select { font: inherit; min-height: 44px; padding: 0 10px; border: 1px solid var
 }
 .gin.over { display: block; max-width: 640px; } .gin.over > * { margin-bottom: 10px; }
 .gin .past-hands summary > b { white-space: nowrap; margin-left: 8px; }
+/* ---------- indian rummy */
+.tabs.kinds { display: grid; grid-template-columns: repeat(3, 1fr); } .tabs.kinds .tab { min-height: 44px; line-height: 1.15; }
+@media (min-width: 600px) { .tabs.kinds { grid-template-columns: repeat(6, 1fr); } }
+.help-btn.wide-help { width: auto; border-radius: 10px; padding: 0 12px; font-size: 1rem; }
+.rcard { position: relative; display: inline-flex; } .rcard.wild .pcard { background: #efe6fb; }
+.rcard .star { position: absolute; top: 1px; right: calc(var(--pc, 40px) * 0.07); font-size: calc(var(--pc, 40px) * 0.27); line-height: 1; color: #6b3fa0; }
+.pcard.joker { color: #6b3fa0; background: #efe6fb; animation: none; } .pcard.joker small { font-size: calc(var(--pc, 40px) * 0.23); font-weight: 800; }
+.gin-card.m3 { border-bottom-color: #8b2f6b; } .gin-card.pend { border-bottom-style: dotted; }
+.gin-hand .rcard .pcard, .shown .rcard .pcard, .gin-gone .pcard, .eg .pcard, .seat-known .pcard { animation: none; }
+.rummy .gin-hand { --pc: min(52px, calc((100vw - 16px - 30px) / 7)); gap: 10px 4px; }
+.rummy .gin-piles { --pc: 62px; gap: 14px; justify-content: center; } .rummy .pile { align-content: start; font-size: 0.92rem; }
+.rummy-seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 6px; }
+.rummy-seats > div { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 6px; padding: 5px 10px; border: 2px solid var(--line); border-radius: 10px; background: var(--surface); }
+.rummy-seats > .turn { border-color: var(--mine); box-shadow: 0 0 0 2px var(--mine-bg); } .rummy-seats > .won { background: var(--mine-bg); border-color: var(--mine); } .rummy-seats > .dim { opacity: 0.6; }
+.rummy-seats b { font-size: 1.2rem; } .rummy-seats small { color: var(--muted); grid-column: 1 / -1; } .seat-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.seat-known { --pc: 26px; grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px; margin-top: 3px; }
+.checks { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; font-size: 0.92rem; } .checks .yes, .eg .yes { color: var(--mine); font-weight: 700; } .checks .no { color: var(--muted); } .eg .no { color: var(--bad); }
+.gin-actions .small-act { flex: 0.6; }
+.modal.rummy-howto { width: min(100%, 680px); }
+.rules h4 { margin: 18px 0 6px; font-size: 1.08rem; color: var(--accent); } .rules h4:first-child { margin-top: 0; } .rules p { margin: 0 0 8px; } .rules ol, .rules ul { margin: 0 0 8px; padding-left: 22px; display: grid; gap: 4px; }
+.eg { --pc: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 6px 0 8px; } .eg-cards { display: inline-flex; flex-wrap: wrap; gap: 2px; } .eg-gap { width: 9px; } .eg-text { flex: 1; min-width: 170px; font-size: 0.93rem; }
+.rules-table { border-collapse: collapse; margin: 0 0 10px; } .rules-table td { padding: 5px 16px 5px 0; border-bottom: 1px solid var(--line); } .rules-table td:last-child { font-weight: 700; }
+@media (min-width: 700px) { .rummy .gin-hand { --pc: min(60px, calc((100vw - 16px - 60px) / 14)); } .rummy .gin-piles { --pc: 80px; gap: 28px; } }
+@media (min-width: 900px) and (orientation: landscape) { .rummy .gin-hand { --pc: min(66px, calc((100vw - 32px - 336px - 60px) / 14)); } }
+.rummy .shown-group small { width: 0; min-width: 100%; white-space: nowrap; } .rummy .shown-cards { gap: 6px 16px; }
+.rummy .shown-group.dead { min-width: 134px; }

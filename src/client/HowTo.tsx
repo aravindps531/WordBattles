@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 
-export type HowToKey = "words" | "chess" | "go" | "sea" | "gin" | "poker";
+export type HowToKey = "words" | "chess" | "go" | "sea" | "gin" | "rummy" | "poker";
 const storageKey = (k: HowToKey) => `swb-howto-hidden-${k}`;
 
 function isHidden(k: HowToKey): boolean {
@@ -15,8 +15,8 @@ export function useHowTo(k: HowToKey) {
   return { open, show: () => setOpen(true), close: () => setOpen(false) };
 }
 
-export function HowToButton({ onClick }: { onClick: () => void }) {
-  return <button class="btn help-btn" onClick={onClick} aria-label="How to play">?</button>;
+export function HowToButton({ onClick, label = "?" }: { onClick: () => void; label?: string }) {
+  return <button class={`btn help-btn ${label === "?" ? "" : "wide-help"}`} onClick={onClick} aria-label="How to play">{label}</button>;
 }
 
 export function HowToPanel({ k, title, onClose, children }: { k: HowToKey; title: string; onClose: () => void; children: ComponentChildren }) {
@@ -27,12 +27,12 @@ export function HowToPanel({ k, title, onClose, children }: { k: HowToKey; title
   };
   return (
     <div class="modal-back" onClick={close}>
-      <div class="modal howto" role="dialog" aria-label={`How to play ${title}`} onClick={(e) => e.stopPropagation()}>
+      <div class={`modal howto ${k}-howto`} role="dialog" aria-label={`How to play ${title}`} onClick={(e) => e.stopPropagation()}>
         <h3>How to play {title}</h3>
         <div class="howto-body">{children}</div>
         <label class="setting">
           <input type="checkbox" checked={dontShow} onChange={(e) => setDontShow((e.target as HTMLInputElement).checked)} />
-          Don't show this again (the ? button brings it back)
+          Don't show this again (the {k === "gin" || k === "rummy" ? "Rules" : "?"} button brings it back)
         </label>
         <button class="btn primary wide" onClick={close}>Start playing</button>
       </div>

@@ -4,6 +4,7 @@ import type { CardPlay, GameView, PlacedTile } from "../shared/engine";
 import type { ChessView, Color } from "../shared/chess";
 import type { GoColor, GoView } from "../shared/go";
 import type { Card, GinView } from "../shared/gin";
+import type { RummyView } from "../shared/rummy";
 import type { SeaCpu, SeaView, Ship } from "../shared/seabattle";
 
 export interface GameSummary {
@@ -93,7 +94,24 @@ export interface GinSummary {
   endText: string | null;
 }
 
-export type AnySummary = (GameSummary | ChessSummary | GoSummary | SeaSummary | GinSummary) & { unreadChat?: number };
+export interface RummySummary {
+  kind: "rummy";
+  id: string;
+  status: "active" | "finished";
+  updatedAt: number;
+  others: string[];
+  dealNo: number;
+  deals: number;
+  myTurn: boolean;
+  left: boolean;
+  turnName: string;
+  scores: { name: string; score: number }[];
+  lastMove: string | null;
+  winnerIsMe: boolean | null;
+  endText: string | null;
+}
+
+export type AnySummary = (GameSummary | ChessSummary | GoSummary | SeaSummary | GinSummary | RummySummary) & { unreadChat?: number };
 
 export interface LiveTry { playerId: string; name: string; tiles: { r: number; c: number; l: string; b?: boolean }[]; at: number }
 
@@ -101,7 +119,7 @@ export interface ChatMessage { id: number; playerId: string; name: string; body:
 
 export interface WatchSummary {
   id: string;
-  kind: "words" | "chess" | "go" | "sea" | "gin";
+  kind: "words" | "chess" | "go" | "sea" | "gin" | "rummy";
   variant?: Variant;
   title: string;
   status: "active" | "finished";
@@ -211,6 +229,15 @@ export class Api {
   }
   ginAction(id: string, version: number, action: string, card?: Card) {
     return this.req<GinView>(`/api/gin/${id}/action`, { method: "POST", body: JSON.stringify({ version, action, card }) });
+  }
+  createRummy(opts: { playerIds: string[]; cpus: number; deals: number }) {
+    return this.req<{ id: string }>("/api/rummy", { method: "POST", body: JSON.stringify({ ...opts, roomId: this.room }) });
+  }
+  rummy(id: string, since?: number) {
+    return this.req<RummyView | { unchanged: true; version: number }>(`/api/rummy/${id}${since !== undefined ? `?since=${since}` : ""}`);
+  }
+  rummyAction(id: string, version: number, action: string, card?: string) {
+    return this.req<RummyView>(`/api/rummy/${id}/action`, { method: "POST", body: JSON.stringify({ version, action, card }) });
   }
   createChess(opts: { opponentId?: string; cpuLevel?: number; color: "w" | "b" | "random" }) {
     return this.req<{ id: string }>("/api/chess", { method: "POST", body: JSON.stringify({ ...opts, roomId: this.room }) });
