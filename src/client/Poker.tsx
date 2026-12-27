@@ -141,9 +141,9 @@ export function PokerPage({ api, token, roomId }: { api: Api; token: string; roo
               <>
                 <p class="pot">Pot <b>{num(h.pot)}</b></p>
                 <div class="board-cards">{[0, 1, 2, 3, 4].map((i) => (board[i] ? <CardFace key={`${h.no}-${i}`} c={board[i]} /> : <span key={i} class="pcard slot" />))}</div>
-                <p class="side-pots">{h.pots.length > 1 && live ? h.pots.map((p, i) => `${i ? `Side ${i}` : "Main"}: ${num(p.amount)}`).join("  \u00b7  ") : `Hand ${h.no}`}</p>
+                <p class="side-pots">{h.pots.length > 1 && live ? h.pots.map((p, i) => `${i ? `Side ${i}` : "Main"}: ${num(p.amount)}`).join("  \u00b7  ") : around.length ? `Hand ${h.no}` : "No one is sitting."}</p>
               </>
-            ) : <p class="pot">Blinds 5 and 10</p>}
+            ) : <><p class="pot">Blinds 5 and 10</p>{around.length === 0 && <p>No one is sitting yet.</p>}</>}
           </div>
           {around.map((s, k) => {
             const a = Math.PI / 2 + (k / Math.max(around.length, 1)) * 2 * Math.PI;
@@ -152,7 +152,6 @@ export function PokerPage({ api, token, roomId }: { api: Api; token: string; roo
                 style={{ left: `${50 + 39 * Math.cos(a)}%`, top: `${53 + 37 * Math.sin(a)}%` }} />
             );
           })}
-          {around.length === 0 && <p class="felt-empty">No one is sitting yet.</p>}
         </div>
       </div>
 

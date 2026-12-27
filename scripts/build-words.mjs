@@ -8,6 +8,7 @@
 // Usage: node scripts/build-words.mjs [--if-missing] [csw.txt] [nwl.txt]
 // Files may include definitions after the word; only the first token is used.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { download } from "./download.mjs";
 
 const OUT = new URL("../public/words-v1.txt", import.meta.url);
 const args = process.argv.slice(2);
@@ -17,11 +18,7 @@ const BASE = "https://raw.githubusercontent.com/scrabblewords/scrabblewords/main
 const sources = args.filter((a) => !a.startsWith("--"));
 const inputs = sources.length
   ? sources.map((f) => readFileSync(f, "utf8"))
-  : await Promise.all([`${BASE}/British/CSW21.txt`, `${BASE}/North-American/NWL2023.txt`].map(async (u) => {
-      const r = await fetch(u);
-      if (!r.ok) throw new Error(`${u}: ${r.status}`);
-      return r.text();
-    }));
+  : await Promise.all([`${BASE}/British/CSW21.txt`, `${BASE}/North-American/NWL2023.txt`].map(async (u) => (await download(u)).toString("utf8")));
 
 const words = new Set();
 for (const text of inputs) {

@@ -2,6 +2,7 @@
 // It is not committed to the repository; this runs automatically before `npm run build`.
 // Source: https://github.com/nmrugg/stockfish.js (npm package "stockfish").
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { download } from "./download.mjs";
 
 const VERSION = "18.0.8";
 const FILES = ["stockfish-18-lite-single.js", "stockfish-18-lite-single.wasm"];
@@ -18,14 +19,12 @@ for (const f of FILES) {
   let ok = false;
   for (const mirror of MIRRORS) {
     try {
-      const res = await fetch(mirror(f));
-      if (!res.ok) throw new Error(String(res.status));
-      writeFileSync(new URL(f, dir), Buffer.from(await res.arrayBuffer()));
+      writeFileSync(new URL(f, dir), await download(mirror(f), 3));
       console.log(`Downloaded ${f}`);
       ok = true;
       break;
     } catch (e) {
-      console.warn(`Could not fetch ${mirror(f)}: ${e.message}`);
+      console.warn(`Could not fetch ${e.message}`);
     }
   }
   if (!ok) {
