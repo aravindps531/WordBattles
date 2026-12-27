@@ -98,29 +98,30 @@ async function loadGame(env: Env, id: string): Promise<GameRow> {
 // ------------------------------------------------------------------ rooms
 
 /** Family keeps the Sarathys name; every other room is named after its owner ("PViji's Game Room"). */
-function titleOf(roomId: string, ownerName: string | null | undefined): string {
+function titleOf(roomId: string, ownerName: string | null | undefined, privateName?: string | null): string {
   if (roomId === "family") return FAMILY_TITLE;
+  if (privateName) return privateName; // a private room is called whatever its owner calls it
   return ownerName ? `${ownerName}'s Game Room` : NEUTRAL_TITLE;
 }
 
 async function roomTitle(env: Env, roomId: string | undefined): Promise<string> {
   const r = await env.DB.prepare(
-    "SELECT r.id, p.name AS owner FROM rooms r LEFT JOIN players p ON p.id = r.owner_id WHERE r.id = ?",
-  ).bind(roomId ?? "family").first<{ id: string; owner: string | null }>();
-  return r ? titleOf(r.id, r.owner) : NEUTRAL_TITLE;
+    "SELECT r.id, p.name AS owner, CASE WHEN r.private THEN r.name END AS pname FROM rooms r LEFT JOIN players p ON p.id = r.owner_id WHERE r.id = ?",
+  ).bind(roomId ?? "family").first<{ id: string; owner: string | null; pname: string | null }>();
+  return r ? titleOf(r.id, r.owner, r.pname) : NEUTRAL_TITLE;
 }
 
 /** The title someone sees when they open their link: their Family room if they're in it, else their first room. */
 async function titleForToken(env: Env, token: string): Promise<string> {
   const r = await env.DB.prepare(
-    `SELECT r.id, o.name AS owner FROM players p
+    `SELECT r.id, o.name AS owner, CASE WHEN r.private THEN r.name END AS pname FROM players p
        JOIN room_members m ON m.player_id = p.id
        JOIN rooms r ON r.id = m.room_id
        LEFT JOIN players o ON o.id = r.owner_id
       WHERE p.token = ?
       ORDER BY (r.id = 'family') DESC, m.joined_at LIMIT 1`,
-  ).bind(token).first<{ id: string; owner: string | null }>();
-  return r ? titleOf(r.id, r.owner) : NEUTRAL_TITLE;
+  ).bind(token).first<{ id: string; owner: string | null; pname: string | null }>();
+  return r ? titleOf(r.id, r.owner, r.pname) : NEUTRAL_TITLE;
 }
 
 async function isRoomMember(env: Env, roomId: string, playerId: string): Promise<boolean> {
@@ -209,6 +210,77 @@ async function removeFromRoom(env: Env, roomId: string, playerId: string) {
       env.DB.prepare("DELETE FROM push_subscriptions WHERE player_id = ?").bind(playerId),
     ]);
   }
+}
+
+// ------------------------------------------------------------------ private rooms
+
+const INVITE_DAYS = 14;
+/** Everyone in a private room. Their link opens it, so the admin page must never show or change them. */
+const IN_PRIVATE = "(SELECT m.player_id FROM room_members m JOIN rooms r ON r.id = m.room_id WHERE r.private = 1)";
+
+async function requireOpenRoom(env: Env, roomId: string) {
+  const r = await env.DB.prepare("SELECT private FROM rooms WHERE id = ?").bind(roomId).first<{ private: number }>();
+  if (!r) throw new HttpError(404, "Unknown room.");
+  if (r.private) throw new HttpError(403, "That room is private. Only its owner can manage it.");
+}
+
+async function requireOpenPlayer(env: Env, playerId: string) {
+  const r = await env.DB.prepare(`SELECT 1 AS ok FROM players WHERE id = ? AND id NOT IN ${IN_PRIVATE}`).bind(playerId).first();
+  if (!r) throw new HttpError(404, "Unknown player.");
+}
+
+async function newInvite(env: Env, label: string, roomId: string | null): Promise<string> {
+  const code = randomId(18), now = Date.now();
+  if (roomId) await env.DB.prepare("DELETE FROM room_invites WHERE room_id = ? AND used_at IS NULL").bind(roomId).run();
+  await env.DB.prepare("INSERT INTO room_invites (code, room_id, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(code, roomId, label, now, now + INVITE_DAYS * 86400000).run();
+  return code;
+}
+
+/** Closes a private room for good: everyone's link stops working and its games are deleted. */
+async function closeRoom(env: Env, roomId: string) {
+  const { results } = await env.DB.prepare("SELECT player_id FROM room_members WHERE room_id = ?").bind(roomId).all<{ player_id: string }>();
+  for (const p of results) await removeFromRoom(env, roomId, p.player_id);
+  const games = "(SELECT id FROM games WHERE room_id = ?)";
+  await env.DB.batch([
+    ...["chat_messages", "chat_reads", "drafts", "game_players"].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE game_id IN ${games}`).bind(roomId)),
+    ...["games", "poker_tables", "poker_hands", "room_invites"].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE room_id = ?`).bind(roomId)),
+    env.DB.prepare("DELETE FROM rooms WHERE id = ?").bind(roomId),
+  ]);
+}
+
+/** The page behind a one-time link. The person's new personal link goes to them alone. */
+async function handleJoin(req: Request, env: Env, code: string, origin: string): Promise<Response> {
+  const inv = await env.DB.prepare(
+    `SELECT i.room_id, r.name AS room, r.owner_id FROM room_invites i LEFT JOIN rooms r ON r.id = i.room_id
+      WHERE i.code = ? AND i.used_at IS NULL AND i.expires_at > ?`,
+  ).bind(code, Date.now()).first<{ room_id: string | null; room: string | null; owner_id: string | null }>();
+  if (!inv || (inv.room_id && !inv.owner_id)) throw new HttpError(404, "This link has already been used or has expired. Ask for a new one.");
+  if (req.method === "GET") return json({ kind: inv.room_id ? "relink" : "setup" }); // looking doesn't use it up
+  if (req.method !== "POST") throw new HttpError(405, "Method not allowed.");
+
+  const input = await body<{ name?: string; roomName?: string }>(req);
+  const name = inv.room_id ? "" : cleanName(input.name), roomName = inv.room_id ? "" : cleanName(input.roomName);
+  const now = Date.now();
+  const used = await env.DB.prepare("UPDATE room_invites SET used_at = ? WHERE code = ? AND used_at IS NULL").bind(now, code).run();
+  if (!used.meta.changes) throw new HttpError(409, "This link has just been used.");
+  const token = randomId(24);
+  if (inv.room_id) {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE players SET token = ? WHERE id = ?").bind(token, inv.owner_id),
+      env.DB.prepare("DELETE FROM push_subscriptions WHERE player_id = ?").bind(inv.owner_id),
+      env.DB.prepare("UPDATE rooms SET link_replaced_at = ? WHERE id = ?").bind(now, inv.room_id),
+    ]);
+    return json({ link: `${origin}/p/${token}`, room: inv.room });
+  }
+  const playerId = randomId(), roomId = randomId(8);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO players (id, name, token, created_at) VALUES (?, ?, ?, ?)").bind(playerId, name, token, now),
+    env.DB.prepare(`INSERT INTO rooms (id, name, owner_id, created_at, private, admin_label)
+      SELECT ?, ?, ?, ?, 1, label FROM room_invites WHERE code = ?`).bind(roomId, roomName, playerId, now, code),
+    env.DB.prepare("INSERT INTO room_members (room_id, player_id, joined_at) VALUES (?, ?, ?)").bind(roomId, playerId, now),
+  ]);
+  return json({ link: `${origin}/p/${token}`, room: roomName }, 201);
 }
 
 function vapid(env: Env, origin: string): VapidKeys | null {
@@ -585,12 +657,34 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
     }), { headers: { "content-type": "application/manifest+json", "cache-control": "no-store" } });
   }
 
+  m = /^\/api\/join\/([\w-]+)$/.exec(path);
+  if (m) return handleJoin(req, env, m[1], origin);
+
   // --- admin
+  if (path === "/api/admin/private-rooms" && method === "POST") {
+    requireAdmin(req, env);
+    const code = await newInvite(env, cleanName((await body<{ label?: string }>(req)).label), null);
+    return json({ link: `${origin}/join/${code}` }, 201);
+  }
+  m = /^\/api\/admin\/invites\/([\w-]+)$/.exec(path);
+  if (m && method === "DELETE") {
+    requireAdmin(req, env);
+    await env.DB.prepare("DELETE FROM room_invites WHERE code = ? AND used_at IS NULL").bind(m[1]).run();
+    return json({ ok: true });
+  }
+  m = /^\/api\/admin\/private-rooms\/([\w-]+)(\/relink)?$/.exec(path);
+  if (m) {
+    requireAdmin(req, env);
+    const r = await env.DB.prepare("SELECT admin_label FROM rooms WHERE id = ? AND private = 1").bind(m[1]).first<{ admin_label: string | null }>();
+    if (!r) throw new HttpError(404, "Unknown room.");
+    if (m[2] && method === "POST") return json({ link: `${origin}/join/${await newInvite(env, r.admin_label ?? "Private room", m[1])}` }, 201);
+    if (!m[2] && method === "DELETE") { await closeRoom(env, m[1]); return json({ ok: true }); }
+  }
   if (path === "/api/admin/players") {
     requireAdmin(req, env);
     if (method === "GET") {
       const { results } = await env.DB.prepare(
-        "SELECT id, name, token FROM players WHERE token NOT LIKE 'removed-%' ORDER BY created_at",
+        `SELECT id, name, token FROM players WHERE token NOT LIKE 'removed-%' AND id NOT IN ${IN_PRIVATE} ORDER BY created_at`,
       ).all<Player>();
       const { results: mem } = await env.DB.prepare("SELECT room_id, player_id FROM room_members").all<{ room_id: string; player_id: string }>();
       return json({
@@ -604,6 +698,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
       const { name, roomId } = await body<{ name?: string; roomId?: string }>(req);
       const room = await env.DB.prepare("SELECT id FROM rooms WHERE id = ?").bind(roomId || "family").first<{ id: string }>();
       if (!room) throw new HttpError(400, "Unknown room.");
+      await requireOpenRoom(env, room.id);
       const player = await addNewPlayerToRoom(env, room.id, cleanName(name), origin);
       return json({ player }, 201);
     }
@@ -613,16 +708,24 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
     requireAdmin(req, env);
     if (method === "GET") {
       const { results: rooms } = await env.DB.prepare(
-        "SELECT r.id, r.name, r.owner_id, r.created_at FROM rooms r ORDER BY r.created_at",
-      ).all<{ id: string; name: string; owner_id: string | null; created_at: number }>();
+        "SELECT r.id, r.name, r.owner_id, r.created_at, r.private, r.admin_label FROM rooms r ORDER BY r.created_at",
+      ).all<{ id: string; name: string; owner_id: string | null; created_at: number; private: number; admin_label: string | null }>();
       const { results: mem } = await env.DB.prepare(
         "SELECT m.room_id, p.id, p.name FROM room_members m JOIN players p ON p.id = m.player_id ORDER BY p.name",
       ).all<{ room_id: string; id: string; name: string }>();
       const { results: counts } = await env.DB.prepare(
         "SELECT room_id, SUM(status = 'active') AS active, COUNT(*) AS total FROM games GROUP BY room_id",
       ).all<{ room_id: string; active: number; total: number }>();
+      const { results: invites } = await env.DB.prepare(
+        "SELECT code, room_id, label, expires_at FROM room_invites WHERE used_at IS NULL AND expires_at > ? ORDER BY created_at",
+      ).bind(Date.now()).all<{ code: string; room_id: string | null; label: string; expires_at: number }>();
       return json({
-        rooms: rooms.map((r) => ({
+        privateRooms: rooms.filter((r) => r.private).map((r) => ({
+          id: r.id, label: r.admin_label ?? "Private room", createdAt: r.created_at, people: mem.filter((m) => m.room_id === r.id).length,
+          activeGames: counts.find((c) => c.room_id === r.id)?.active ?? 0,
+        })),
+        invites: invites.map((i) => ({ code: i.code, label: i.label, relink: !!i.room_id, expiresAt: i.expires_at, link: `${origin}/join/${i.code}` })),
+        rooms: rooms.filter((r) => !r.private).map((r) => ({
           id: r.id, name: r.name, ownerId: r.owner_id,
           members: mem.filter((m) => m.room_id === r.id).map((m) => ({ id: m.id, name: m.name })),
           activeGames: counts.find((c) => c.room_id === r.id)?.active ?? 0,
@@ -633,6 +736,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
       const { name, ownerId } = await body<{ name?: string; ownerId?: string }>(req);
       const owner = await env.DB.prepare("SELECT id FROM players WHERE id = ?").bind(ownerId ?? "").first<{ id: string }>();
       if (!owner) throw new HttpError(400, "Choose an owner for the room.");
+      await requireOpenPlayer(env, owner.id);
       const id = randomId(8);
       const now = Date.now();
       await env.DB.batch([
@@ -645,7 +749,9 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   m = /^\/api\/admin\/rooms\/([\w-]+)$/.exec(path);
   if (m && method === "POST") {
     requireAdmin(req, env);
+    await requireOpenRoom(env, m[1]);
     const { name, ownerId } = await body<{ name?: string; ownerId?: string }>(req);
+    if (ownerId) await requireOpenPlayer(env, ownerId);
     if (name !== undefined) await env.DB.prepare("UPDATE rooms SET name = ? WHERE id = ?").bind(cleanName(name), m[1]).run();
     if (ownerId) {
       if (!(await isRoomMember(env, m[1], ownerId))) {
@@ -658,10 +764,12 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   m = /^\/api\/admin\/rooms\/([\w-]+)\/members(?:\/([\w-]+))?$/.exec(path);
   if (m) {
     requireAdmin(req, env);
+    await requireOpenRoom(env, m[1]);
     if (method === "POST" && !m[2]) {
       const { playerId } = await body<{ playerId?: string }>(req);
       const p = await env.DB.prepare("SELECT id, name FROM players WHERE id = ?").bind(playerId ?? "").first<{ id: string; name: string }>();
       if (!p) throw new HttpError(400, "Unknown player.");
+      await requireOpenPlayer(env, p.id);
       if (await isRoomMember(env, m[1], p.id)) return json({ ok: true });
       if (await nameTakenInRoom(env, m[1], p.name)) throw new HttpError(409, `There's already a ${p.name} in this room.`);
       await env.DB.prepare("INSERT INTO room_members (room_id, player_id, joined_at) VALUES (?, ?, ?)").bind(m[1], p.id, Date.now()).run();
@@ -675,6 +783,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   m = /^\/api\/admin\/players\/([\w-]+)\/reset-link$/.exec(path);
   if (m && method === "POST") {
     requireAdmin(req, env);
+    await requireOpenPlayer(env, m[1]);
     const token = randomId(24);
     const r = await env.DB.prepare("UPDATE players SET token = ? WHERE id = ?").bind(token, m[1]).run();
     if (!r.meta.changes) throw new HttpError(404, "Player not found.");
@@ -690,10 +799,10 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
 
   if (path === "/api/me" && method === "GET") {
     const { results: myRooms } = await env.DB.prepare(
-      `SELECT r.id, r.name, r.owner_id, r.poker, o.name AS owner FROM rooms r JOIN room_members m ON m.room_id = r.id
+      `SELECT r.id, r.name, r.owner_id, r.poker, o.name AS owner, CASE WHEN r.private THEN r.name END AS pname FROM rooms r JOIN room_members m ON m.room_id = r.id
         LEFT JOIN players o ON o.id = r.owner_id
         WHERE m.player_id = ? ORDER BY r.created_at`,
-    ).bind(me.id).all<{ id: string; name: string; owner_id: string | null; owner: string | null; poker: number }>();
+    ).bind(me.id).all<{ id: string; name: string; owner_id: string | null; owner: string | null; poker: number; pname: string | null }>();
     if (!myRooms.length) throw new HttpError(403, "You're not in any room yet.");
     const wanted = url.searchParams.get("room");
     const room = myRooms.find((r) => r.id === wanted) ?? myRooms[0];
@@ -739,9 +848,9 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
     return json({
       poker,
       me: { id: me.id, name: me.name },
-      room: { id: room.id, name: room.name, title: titleOf(room.id, room.owner), isOwner: room.owner_id === me.id },
+      room: { id: room.id, name: room.name, title: titleOf(room.id, room.owner, room.pname), isOwner: room.owner_id === me.id },
       rooms: myRooms.map((r) => ({
-        id: r.id, name: r.name, title: titleOf(r.id, r.owner), isOwner: r.owner_id === me.id,
+        id: r.id, name: r.name, title: titleOf(r.id, r.owner, r.pname), isOwner: r.owner_id === me.id,
         turns: summaries.filter((x) => x.row.room_id === r.id && x.s.status === "active" && x.s.myTurn).length,
       })),
       family: others.results,
@@ -860,7 +969,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
 
   m = /^\/api\/rooms\/([\w-]+)(\/manage|\/members(?:\/([\w-]+))?)?$/.exec(path);
   if (m) {
-    const room = await env.DB.prepare("SELECT id, name, owner_id, poker FROM rooms WHERE id = ?").bind(m[1]).first<{ id: string; name: string; owner_id: string | null; poker: number }>();
+    const room = await env.DB.prepare("SELECT id, name, owner_id, poker, private, link_replaced_at FROM rooms WHERE id = ?").bind(m[1]).first<{ id: string; name: string; owner_id: string | null; poker: number; private: number; link_replaced_at: number | null }>();
     if (!room || room.owner_id !== me.id) throw new HttpError(403, "Only the room's owner can manage it.");
     if (m[2] === "/manage" && method === "GET") {
       const { results } = await env.DB.prepare(
@@ -868,7 +977,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
            FROM players p JOIN room_members m ON m.player_id = p.id WHERE m.room_id = ? ORDER BY m.joined_at`,
       ).bind(room.id).all<{ id: string; name: string; token: string; rooms: number }>();
       return json({
-        room: { id: room.id, name: room.name, poker: !!room.poker },
+        room: { id: room.id, name: room.name, poker: !!room.poker, private: !!room.private, linkReplacedAt: room.link_replaced_at },
         members: results.map((p) => ({
           id: p.id, name: p.name, isOwner: p.id === room.owner_id,
           // An owner only gets links for people who belong solely to their room (a link opens all of someone's rooms).

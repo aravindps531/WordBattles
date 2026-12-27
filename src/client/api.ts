@@ -105,6 +105,7 @@ export interface MeResponse {
   rooms: { id: string; name: string; title: string; isOwner: boolean; turns: number }[];
 }
 
+export interface ManagedRoom { id: string; name: string; poker: boolean; private: boolean; linkReplacedAt: number | null }
 export interface RoomMember { id: string; name: string; isOwner: boolean; link: string | null }
 
 export type ChessAction =
@@ -143,7 +144,7 @@ export class Api {
     return this.req<MeResponse>(`/api/me${room ? `?room=${encodeURIComponent(room)}` : ""}`);
   }
   manageRoom(roomId: string) {
-    return this.req<{ room: { id: string; name: string; poker: boolean }; members: RoomMember[] }>(`/api/rooms/${roomId}/manage`);
+    return this.req<{ room: ManagedRoom; members: RoomMember[] }>(`/api/rooms/${roomId}/manage`);
   }
   addRoomMember(roomId: string, name: string) {
     return this.req<{ player: { id: string; name: string; link: string } }>(`/api/rooms/${roomId}/members`, { method: "POST", body: JSON.stringify({ name }) });

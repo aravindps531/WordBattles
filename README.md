@@ -27,6 +27,7 @@ Every family member can watch games they aren't playing in ("Family games to wat
 - Works on phones and tablets; can be added to the home screen as an app.
 - **Live tries** (game setting, on by default): everyone, including watchers, sees the tiles a player is arranging before they play them, as dashed tiles labelled with the player's initial. Any player can turn it off for the whole game; only they can turn it back on.
 - **Mega Word Battle** option: 21x21 board with quadruple letter/word squares, 225 tiles (5 blanks), 8-tile racks, 50 points for using all 8. Phones open zoomed in on the latest word; Fit/Zoom toggles the view.
+- **Private rooms** for friends: the admin page creates a one-time setup link; after that it shows only head counts, never names, links or games. (Whoever runs the site still controls the database and server logs.)
 - **Poker** (Texas Hold'em): one live no-limit cash table per room, blinds 5/10, play chips only (a million each, 2,000 table maximum). Side pots, leaderboard by profit, hand history. Up to three computer players can be added on demand; they are given only what a person in that seat could see. Room owners switch it on or off.
 - **Mega Wild** option: Mega plus 12 mystery squares hiding Bomb, Earthquake, Thief, Alchemist and Encore cards, with a card guide and a full-screen reveal when a rival plays one.
 - **In-game chat** with emoji (Word Battles and Chess games between people): each game has its own chat, with unread badges and a notification for new messages.

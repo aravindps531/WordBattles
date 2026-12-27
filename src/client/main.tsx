@@ -7,6 +7,7 @@ import { GamePage } from "./Game";
 import { GoPage } from "./GoGame";
 import { SeaPage } from "./SeaGame";
 import { HomePage } from "./Home";
+import { JoinPage } from "./Join";
 import { PokerPage } from "./Poker";
 import { registerServiceWorker } from "./push";
 import { UpdateBar } from "./Update";
@@ -35,6 +36,8 @@ function App() {
   const api = useMemo(() => (token ? new Api(token) : null), [token]);
 
   if (path.startsWith("/admin")) return <AdminPage />;
+  const join = /^\/join\/([\w-]+)\/?$/.exec(path);
+  if (join) return <JoinPage code={join[1]} />;
   const offline = Object.keys(OFFLINE).find((k) => path === k || path === k + "/");
   if (offline) return <OfflineRoute path={offline} />;
   if (api && token && m?.[2] === "c") return <ChessPage api={api} token={token} gameId={m[3]} />;

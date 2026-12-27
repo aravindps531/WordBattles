@@ -3,6 +3,8 @@ import { adminFetch } from "./api";
 
 interface AdminPlayer { id: string; name: string; token: string; link: string; rooms: string[] }
 interface AdminRoom { id: string; name: string; ownerId: string | null; members: { id: string; name: string }[]; activeGames: number }
+interface PrivateRoom { id: string; label: string; createdAt: number; people: number; activeGames: number }
+interface Invite { code: string; label: string; relink: boolean; expiresAt: number; link: string }
 const KEY = "swb-admin-key";
 
 function readKey(): string {
@@ -14,6 +16,9 @@ export function AdminPage() {
   const [entered, setEntered] = useState(readKey);
   const [players, setPlayers] = useState<AdminPlayer[] | null>(null);
   const [rooms, setRooms] = useState<AdminRoom[]>([]);
+  const [privates, setPrivates] = useState<PrivateRoom[]>([]);
+  const [invites, setInvites] = useState<Invite[]>([]);
+  const [label, setLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [newRoomFor, setNewRoomFor] = useState("family");
@@ -24,10 +29,12 @@ export function AdminPage() {
     try {
       const [p, r] = await Promise.all([
         adminFetch<{ players: AdminPlayer[] }>(k, "/api/admin/players"),
-        adminFetch<{ rooms: AdminRoom[] }>(k, "/api/admin/rooms"),
+        adminFetch<{ rooms: AdminRoom[]; privateRooms: PrivateRoom[]; invites: Invite[] }>(k, "/api/admin/rooms"),
       ]);
       setPlayers(p.players);
       setRooms(r.rooms);
+      setPrivates(r.privateRooms);
+      setInvites(r.invites);
       setError(null);
       try { localStorage.setItem(KEY, k); } catch { /* ignore */ }
     } catch (e) {
@@ -126,6 +133,52 @@ export function AdminPage() {
             </form>
             <p class="muted small">The owner can then add their own friends from their home screen (Manage room).</p>
           </section>
+
+          <h2 class="section-title">Private rooms</h2>
+          <section class="card">
+            <h2>Create a private room</h2>
+            <p class="muted small">For a friend's own family or group. You get a one-time link to send them. They set up the room themselves, and you won't see who is in it, their games or their links.</p>
+            <form class="row" onSubmit={(e) => {
+              e.preventDefault();
+              run(async () => { await post("/api/admin/private-rooms", { label }); setLabel(""); });
+            }}>
+              <input placeholder="Your note, e.g. Ravi's family" value={label} maxLength={30} onInput={(e) => setLabel((e.target as HTMLInputElement).value)} />
+              <button class="btn primary" disabled={!label.trim()}>Create link</button>
+            </form>
+          </section>
+          <ul class="admin-list">
+            {invites.map((i) => {
+              const msg = i.relink
+                ? `Here is a one-time link to get a new personal link for your game room. Your old link stops working once you use it:\n${i.link}`
+                : `Here is your own private game room, with word games, chess, Go, poker and more. Open this link to set it up and name it. It works once:\n${i.link}`;
+              return (
+                <li key={i.code} class="card">
+                  <div class="admin-name">{i.label}: {i.relink ? "new link for the owner" : "waiting to be set up"}</div>
+                  <p class="muted small">Works once, until {new Date(i.expiresAt).toLocaleDateString()}. Send it only to them.</p>
+                  <input class="link-field" readOnly value={i.link} onFocus={(e) => (e.target as HTMLInputElement).select()} />
+                  <div class="row">
+                    <button class="btn" onClick={() => navigator.clipboard?.writeText(i.link)}>Copy link</button>
+                    <a class="btn" href={`https://wa.me/?text=${encodeURIComponent(msg)}`} target="_blank" rel="noreferrer">Send on WhatsApp</a>
+                    <button class="btn" onClick={() => run(() => adminFetch(key, `/api/admin/invites/${i.code}`, { method: "DELETE" }))}>Cancel link</button>
+                  </div>
+                </li>
+              );
+            })}
+            {privates.map((r) => (
+              <li key={r.id} class="card">
+                <div class="admin-name">{r.label}</div>
+                <p class="muted small">Private &middot; {r.people} {r.people === 1 ? "person" : "people"} &middot; {r.activeGames} active game{r.activeGames === 1 ? "" : "s"} &middot; since {new Date(r.createdAt).toLocaleDateString()}</p>
+                <div class="row">
+                  <button class="btn" onClick={() => {
+                    if (confirm(`Make a new one-time link for the owner of ${r.label}? Only do this if they've lost theirs. Once it's used, their old link stops working and they'll be told it was replaced.`)) run(() => post(`/api/admin/private-rooms/${r.id}/relink`));
+                  }}>Owner lost their link</button>
+                  <button class="btn" onClick={() => {
+                    if (confirm(`Close ${r.label} for good? Everyone's links stop working and all their games are deleted. This can't be undone.`)) run(() => adminFetch(key, `/api/admin/private-rooms/${r.id}`, { method: "DELETE" }));
+                  }}>Close room</button>
+                </div>
+              </li>
+            ))}
+          </ul>
 
           <h2 class="section-title">Players</h2>
           <section class="card">

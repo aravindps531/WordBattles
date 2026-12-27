@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { Api, type RoomMember, type AnySummary, type ChessSummary, type GameSummary, type GoSummary, type MeResponse, type SeaSummary, type WatchSummary } from "./api";
+import { Api, type ManagedRoom, type RoomMember, type AnySummary, type ChessSummary, type GameSummary, type GoSummary, type MeResponse, type SeaSummary, type WatchSummary } from "./api";
 import type { Variant } from "../shared/constants";
 import { enablePush, isIOS, isStandalone, pushState, syncSubscription, type PushState } from "./push";
 
@@ -89,7 +89,7 @@ export function HomePage({ api, token }: { api: Api; token: string }) {
       )}
       <p class="hello">
         Hello, <b>{data.me.name}</b>{myTurnCount ? `. It's your turn in ${myTurnCount} game${myTurnCount > 1 ? "s" : ""}` : ""}
-        {multiRoom || data.room.name !== "Family" ? <> in <b>{data.room.name}</b></> : ""}.
+        {multiRoom || (data.room.name !== "Family" && data.room.name !== data.room.title) ? <> in <b>{data.room.name}</b></> : ""}.
       </p>
       {data.room.isOwner && (
         <button class="btn manage-btn" onClick={() => setManaging(true)}>Manage {data.room.name}</button>
@@ -559,7 +559,7 @@ function NotificationsCard({ api }: { api: Api }) {
 }
 
 function ManageRoom({ api, roomId, ownerName, onClose }: { api: Api; roomId: string; ownerName: string; onClose: () => void }) {
-  const [room, setRoom] = useState<{ id: string; name: string; poker: boolean } | null>(null);
+  const [room, setRoom] = useState<ManagedRoom | null>(null);
   const [members, setMembers] = useState<RoomMember[]>([]);
   const [name, setName] = useState("");
   const [roomName, setRoomName] = useState("");
@@ -615,6 +615,12 @@ function ManageRoom({ api, roomId, ownerName, onClose }: { api: Api; roomId: str
           </div>
         )}
 
+        {room?.private && (
+          <p class="muted small">
+            This room is private: the site's admin page doesn't show who is in it, its games or anyone's link. As the owner, you can see the links of people who are only in this room, and a link opens everything that person can see.
+            {room.linkReplacedAt && <><br /><b>Your personal link was last replaced on {new Date(room.linkReplacedAt).toLocaleString()}.</b> If that wasn't you, ask whoever runs the site.</>}
+          </p>
+        )}
         <h4 class="muted small">People in this room ({members.length})</h4>
         <ul class="member-list">
           {members.map((m) => (
