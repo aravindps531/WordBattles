@@ -9,6 +9,7 @@ import { SeaPage } from "./SeaGame";
 import { HomePage } from "./Home";
 import { PokerPage } from "./Poker";
 import { registerServiceWorker } from "./push";
+import { UpdateBar } from "./Update";
 import "./styles.css";
 
 type OfflineComp = (p: { backHref: string | null }) => preact.JSX.Element;
@@ -51,4 +52,4 @@ function App() {
 }
 
 registerServiceWorker();
-render(<App />, document.getElementById("app")!);
+render(<><UpdateBar /><App /></>, document.getElementById("app")!);

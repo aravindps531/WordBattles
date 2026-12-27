@@ -291,6 +291,7 @@ function SitDown({ balance, full, waiting, busy, onSit }: { balance: number; ful
       <p>Take <b>{num(n)}</b> chips to the table <span class="muted small">(you have {num(balance)})</span></p>
       <input type="range" aria-label="Chips to bring" min={MIN_BUY_IN} max={max} step={100} value={n} onInput={(e) => setN(Number((e.target as HTMLInputElement).value))} />
       <button class="btn primary wide" disabled={busy} onClick={() => onSit(n)}>Sit down</button>
+      <p class="muted small">Once you're sitting, you can add computer players.</p>
       {waiting && <p class="muted small">You'll be dealt in when this hand is over.</p>}
     </div>
   );
