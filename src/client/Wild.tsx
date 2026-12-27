@@ -105,7 +105,7 @@ export function useWild(o: UseWildOpts) {
       hint = aim.r === undefined ? "Tap the middle of the area to blow up." : hits ? `This wipes out ${hits} tile${hits === 1 ? "" : "s"}.` : "No tiles there. Tap somewhere else.";
       ready = hits > 0; action = "Blow it up";
     } else if (aim.card === "quake") {
-      hint = aim.r === undefined ? "Tap a square to pick its row." : `${hits ? `This clears ${hits} tile${hits === 1 ? "" : "s"}.` : "No tiles there."} Tap the same square to switch between row and column.`;
+      hint = aim.r === undefined ? `Choose row or column, then tap any square in the ${aim.axis === "row" ? "row" : "column"} you want to clear.` : `${hits ? `This clears ${hits} tile${hits === 1 ? "" : "s"}.` : "No tiles there. Tap another square, or switch between row and column."}`;
       ready = hits > 0; action = `Clear this ${aim.axis === "row" ? "row" : "column"}`;
     } else if (aim.card === "alchemist") {
       const cell = aim.r !== undefined ? o.board[aim.r][aim.c!] : null;
@@ -134,6 +134,13 @@ export function useWild(o: UseWildOpts) {
       <div class={`wild-aim ${aim.card}`} role="group" aria-label={`Using ${WILD_INFO[aim.card].name}`}>
         <p class="wild-aim-head"><span class={`wild-badge ${aim.card}`}><CardArt card={aim.card} /></span><b>{WILD_INFO[aim.card].name}</b></p>
         <p class={`hint ${bad ? "bad" : ""}`} aria-live="polite">{hint}</p>
+        {aim.card === "quake" && (
+          <div class="pick axis-pick" role="group" aria-label="Row or column">
+            {([["row", "\u2194 Row"], ["col", "\u2195 Column"]] as const).map(([axis, label]) => (
+              <button key={axis} class={`btn ${aim.axis === axis ? "on" : ""}`} aria-pressed={aim.axis === axis} onClick={() => setAim({ ...aim, axis })}>{label}</button>
+            ))}
+          </div>
+        )}
         {aim.card === "alchemist" && aim.r !== undefined && (
           <div class="letter-grid small">
             {LETTERS.map((l) => (
