@@ -48,12 +48,14 @@ export function PokerPage({ api, token, roomId }: { api: Api; token: string; roo
   const howTo = useHowTo("poker");
   const version = useRef<number | undefined>(undefined);
   const since = useRef(0); // when the player to act got the turn, on this device's clock
+  const dealTime = useRef<number | null>(null); // when the next hand deals itself, on this device's clock
   const title = useRef("Poker");
 
   const apply = useCallback((v: PokerView) => {
     if (version.current !== undefined && v.version < version.current) return; // an older reply arrived late
     version.current = v.version;
     since.current = Date.now() - (v.hand?.waited ?? 0);
+    dealTime.current = v.dealIn === null ? null : Date.now() + v.dealIn;
     title.current = (v as { roomTitle?: string }).roomTitle ?? title.current;
     document.title = v.legal ? "Your turn \u2013 Poker" : title.current;
     setView(v);
@@ -80,6 +82,15 @@ export function PokerPage({ api, token, roomId }: { api: Api; token: string; roo
     const t = setTimeout(refresh, Math.max(100, CPU_DELAY_MS + 80 - (Date.now() - since.current)));
     return () => clearTimeout(t);
   }, [cpuTurn, view?.version, refresh]);
+
+  // Between hands, count down and ask for the new hand the moment it's due.
+  const dealing = view?.dealIn != null;
+  useEffect(() => {
+    if (!dealing) return;
+    const tick = setInterval(() => setNow(Date.now()), 500);
+    const t = setTimeout(refresh, Math.max(100, dealTime.current! - Date.now() + 80));
+    return () => { clearInterval(tick); clearTimeout(t); };
+  }, [dealing, view?.version, refresh]);
 
   const act = async (action: string, extra: Parameters<Api["pokerDo"]>[2] = {}) => {
     if (busy) return false;
@@ -112,7 +123,7 @@ export function PokerPage({ api, token, roomId }: { api: Api; token: string; roo
   const status = !h ? null
     : settled ? h.wins.map((w) => `${w.id === view.me ? "You win" : `${w.name} wins`} ${num(w.amount)}${w.hand ? ` with ${w.hand.charAt(0).toLowerCase()}${w.hand.slice(1)}` : ""}.`).join(" ")
     : h.over ? "All in. Dealing the rest of the cards..."
-    : myTurn ? (view.legal!.call ? `Your turn. ${num(view.legal!.call)} to call.` : "Your turn. You can check for free.")
+    : myTurn ? (view.legal!.call ? `Your turn. ${num(view.legal!.call)} to call, so you can't check.` : "Your turn. You can check or bet.")
     : cpuTurn ? `${actor} is thinking...` : `Waiting for ${actor}.`;
 
   return (
@@ -179,7 +190,7 @@ export function PokerPage({ api, token, roomId }: { api: Api; token: string; roo
           <div class="between">
             {settled && h!.myCards && !h!.iShowed && <button class="btn" disabled={busy} onClick={() => act("show")}>Show my cards</button>}
             {view.ready >= 2
-              ? <button class="btn primary" disabled={busy} onClick={() => act("deal", { afterHand: view.handNo })}>{h ? "Deal the next hand" : "Deal the first hand"}</button>
+              ? <button class="btn primary" disabled={busy} onClick={() => act("deal", { afterHand: view.handNo })}>Deal now{dealTime.current !== null && ` (${Math.max(0, Math.ceil((dealTime.current - now) / 1000))})`}</button>
               : <p class="muted">Two players with chips are needed to deal.</p>}
           </div>
         )}
@@ -250,33 +261,37 @@ function PlayerBox({ s, me, live, settled, dealer, turn, style }: {
 }
 
 function Actions({ l, bet, busy, onAct }: { l: Legal; bet: number; busy: boolean; onAct: (a: string, to?: number) => void }) {
-  const [sizing, setSizing] = useState(false);
-  const [to, setTo] = useState(l.minTo);
+  const [text, setText] = useState(String(l.minTo));
   const clamp = (n: number) => Math.max(l.minTo, Math.min(l.maxTo, Math.round(n)));
   const facing = bet + l.call;
-  const verb = facing > 0 ? "Raise to" : "Bet";
+  const to = /^\d+$/.test(text) ? Number(text) : NaN;
+  const wrong = Number.isNaN(to) ? "Enter an amount." : to < l.minTo ? `The smallest ${facing ? "raise is to" : "bet is"} ${num(l.minTo)}.` : to > l.maxTo ? `You have ${num(l.maxTo)}.` : null;
   const pot = (f: number) => clamp(facing + f * (l.pot + l.call));
-  if (sizing) {
-    return (
-      <div class="sizing">
-        <div class="pick">
-          {([["Smallest", l.minTo], ["Half pot", pot(0.5)], ["Pot", pot(1)], ["All in", l.maxTo]] as const).map(([name, n]) => (
-            <button key={name} class={`btn ${to === n ? "on" : ""}`} onClick={() => setTo(n)}>{name}</button>
-          ))}
-        </div>
-        <input type="range" aria-label="Bet size" min={l.minTo} max={l.maxTo} step={5} value={to} onInput={(e) => setTo(clamp(Number((e.target as HTMLInputElement).value)))} />
-        <div class="actions two">
-          <button class="btn" onClick={() => setSizing(false)}>Back</button>
-          <button class="btn primary" disabled={busy} onClick={() => onAct("raise", to)}>{to === l.maxTo ? `All in, ${num(to)}` : `${verb} ${num(to)}`}</button>
-        </div>
-      </div>
-    );
-  }
+  const step = (d: number) => setText(String(clamp((Number.isNaN(to) ? l.minTo : to) + d)));
   return (
-    <div class="poker-actions">
-      {l.call > 0 && <button class="btn" disabled={busy} onClick={() => onAct("fold")}>Fold</button>}
-      <button class="btn primary" disabled={busy} onClick={() => onAct(l.call ? "call" : "check")}>{l.call ? `Call ${num(l.call)}` : "Check"}</button>
-      {l.canRaise && <button class="btn raise" disabled={busy} onClick={() => setSizing(true)}>{facing > 0 ? "Raise" : "Bet"}</button>}
+    <div class="act">
+      <div class="poker-actions">
+        {l.call > 0 && <button class="btn" disabled={busy} onClick={() => onAct("fold")}>Fold</button>}
+        <button class={`btn ${l.call ? "" : "primary"}`} disabled={busy || l.call > 0} onClick={() => onAct("check")}>Check</button>
+        {l.call > 0 && <button class="btn primary" disabled={busy} onClick={() => onAct("call")}>Call {num(l.call)}</button>}
+      </div>
+      {l.canRaise && (
+        <form class="bet-form" onSubmit={(e) => { e.preventDefault(); if (!wrong && !busy) onAct("raise", to); }}>
+          <div class="bet-row">
+            <button type="button" class="btn step" aria-label="Less" disabled={to <= l.minTo} onClick={() => step(-10)}>&minus;</button>
+            <input type="text" inputMode="numeric" pattern="[0-9]*" autocomplete="off" aria-label={facing ? "Raise to" : "Bet amount"} value={text}
+              onFocus={(e) => (e.target as HTMLInputElement).select()} onInput={(e) => setText((e.target as HTMLInputElement).value.replace(/[^\d]/g, ""))} />
+            <button type="button" class="btn step" aria-label="More" disabled={to >= l.maxTo} onClick={() => step(10)}>+</button>
+            <button class="btn raise" disabled={busy || !!wrong}>{to === l.maxTo ? "All in" : facing ? "Raise" : "Bet"}</button>
+          </div>
+          <div class="pick">
+            {([["Half pot", pot(0.5)], ["Pot", pot(1)], ["All in", l.maxTo]] as const).map(([name, n]) => (
+              <button type="button" key={name} class={`btn ${to === n ? "on" : ""}`} onClick={() => setText(String(n))}>{name} <span class="muted small">{num(n)}</span></button>
+            ))}
+          </div>
+          {wrong ? <p class="small down">{wrong}</p> : facing > 0 && <p class="small muted">Raising to {num(to)} puts in {num(to - bet)} more.</p>}
+        </form>
+      )}
     </div>
   );
 }

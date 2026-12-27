@@ -480,11 +480,18 @@ async function handlePoker(req: Request, env: Env, ctx: ExecutionContext, url: U
     const since = Number(url.searchParams.get("since") ?? NaN);
     let row = await readTable(env, roomId);
     // Computer players act when someone at the table next checks for news. Whoever asks first makes the move.
-    if (row?.state.includes('"cpu:') && Poker.cpuDue(JSON.parse(row.state) as Poker.PokerState, Date.now())) {
+    // The next hand is dealt the same way, but only for someone sitting there to see it.
+    const due = (t: Poker.PokerState) => {
+      const at = Poker.seatOf(t, me.id) >= 0 ? Poker.dealAt(t) : null;
+      return Poker.cpuDue(t, Date.now()) ? "cpu" : at !== null && Date.now() >= at ? "deal" : null;
+    };
+    if (row && due(JSON.parse(row.state) as Poker.PokerState)) {
       try {
         const { t, version } = await changeTable(env, roomId, (t) => {
-          if (!Poker.cpuDue(t, Date.now())) throw new AlreadyPlayed();
-          Poker.playCpu(t, rng);
+          const what = due(t);
+          if (!what) throw new AlreadyPlayed();
+          if (what === "cpu") Poker.playCpu(t, rng);
+          else Poker.deal(t, me.id, t.handNo, rng);
         });
         return view(t, version);
       } catch (e) {

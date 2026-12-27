@@ -53,6 +53,7 @@ export interface Hand {
   seq: number;          // goes up with every action, so a stale tap is never applied
   actAt: number; at: number;
   over: boolean; showdown: boolean;
+  ran?: number; // shared cards still to come when the betting ended (an all-in)
   wins: Win[];
   log: LogEntry[];
 }
@@ -62,6 +63,7 @@ export interface PokerState {
   accounts: Record<string, Account>;
   hand: Hand | null;
   calledAt?: number; nudgedAt?: number;
+  changedAt?: number; // when someone last sat down, came back or bought chips between hands
 }
 
 export const newTable = (): PokerState => ({ handNo: 0, button: -1, seats: Array(MAX_SEATS).fill(null), accounts: {}, hand: null });
@@ -145,7 +147,11 @@ export function sit(t: PokerState, id: string, name: string, amount: unknown) {
   if (free < 0) fail("The table is full.");
   acc.balance -= n;
   t.seats[free] = { id, name, stack: n, sitOut: false, leaving: false, topUp: 0 };
+  settle(t);
 }
+
+/** Between hands, give people a moment after each arrival before the cards go out. */
+const settle = (t: PokerState) => { if (!running(t)) t.changedAt = Date.now(); };
 
 function doTopUp(t: PokerState, s: Seat) {
   const acc = t.accounts[s.id];
@@ -163,7 +169,7 @@ export function topUp(t: PokerState, id: string, amount: unknown) {
   if (s.stack + n > MAX_BUY_IN) fail(`You can top up to ${MAX_BUY_IN.toLocaleString("en")} at most.`);
   if (n > t.accounts[id].balance) fail("You don't have that many chips.");
   s.topUp = n;
-  if (!inHand(t, id)) doTopUp(t, s);
+  if (!inHand(t, id)) { doTopUp(t, s); settle(t); }
 }
 
 function cashOut(t: PokerState, i: number) {
@@ -180,7 +186,7 @@ export function leave(t: PokerState, id: string) {
 }
 
 /** "I'm staying after all", or back from sitting out. */
-export function stay(t: PokerState, id: string) { const s = mySeat(t, id); s.leaving = false; s.sitOut = false; }
+export function stay(t: PokerState, id: string) { const s = mySeat(t, id); s.leaving = false; s.sitOut = false; settle(t); }
 export function sitOut(t: PokerState, id: string) { mySeat(t, id).sitOut = true; }
 
 /** Out of chips: a fresh million, counted on the leaderboard. */
@@ -279,6 +285,17 @@ function nextSeat(t: PokerState, from: number): number {
   return fail("Two players are needed to deal.");
 }
 
+/**
+ * When the next hand deals itself: a few seconds after the last one, longer after a showdown and
+ * while an all-in is still being turned over. Null if there's no one to deal to.
+ */
+export function dealAt(t: PokerState): number | null {
+  if (running(t) || readyCount(t) < 2 || !t.seats.some((s) => canDeal(s) && !isCpu(s.id))) return null;
+  const h = t.hand, ran = h?.ran ?? 0;
+  const after = h ? h.actAt + (h.showdown ? 6000 : 3500) + Math.min(ran, 2) * 1300 + (ran > 2 ? 700 : 0) : 0;
+  return Math.max(after, (t.changedAt ?? 0) + 5000);
+}
+
 export function deal(t: PokerState, id: string, afterHand: unknown, rng: Rng, now = Date.now()) {
   mySeat(t, id);
   if (running(t)) fail("This hand isn't over yet.");
@@ -338,12 +355,13 @@ function moveOn(t: PokerState, from: number, now: number) {
   h.seq++;
   h.actAt = now;
   h.toAct = null;
+  h.ran = 0;
   if (live(h).length === 1) return finish(t, now);
   h.toAct = nextToAct(h, from);
   while (h.toAct === null) {
     if (h.street === 3) return finish(t, now);
     h.street++;
-    for (let n = h.street === 1 ? 3 : 1; n > 0; n--) h.board.push(h.deck.pop()!);
+    for (let n = h.street === 1 ? 3 : 1; n > 0; n--) { h.board.push(h.deck.pop()!); h.ran++; }
     for (const p of h.players) { p.bet = 0; p.acted = false; if (!p.folded && !p.allIn) p.last = ""; }
     h.currentBet = 0;
     h.minRaise = BIG_BLIND;
@@ -536,6 +554,7 @@ export interface SeatView {
 }
 export interface PokerView {
   version: number; me: string; handNo: number; ready: number;
+  dealIn: number | null; // milliseconds until the next hand deals itself
   seats: SeatView[]; // in table order
   hand: null | {
     no: number; board: Card[]; street: number; over: boolean; showdown: boolean; pot: number; pots: Pot[];
@@ -560,6 +579,7 @@ export function pokerViewFor(t: PokerState, id: string, version: number, now = D
   const balance = acc?.balance ?? BANKROLL;
   return {
     version, me: id, handNo: t.handNo, ready: readyCount(t),
+    dealIn: dealAt(t) === null ? null : Math.max(0, dealAt(t)! - now),
     seats: t.seats.flatMap((s, seat) => {
       if (!s) return [];
       const p = h?.players.find((x) => x.id === s.id && x.seat === seat);

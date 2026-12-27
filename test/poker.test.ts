@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  act, actForAbsent, BANKROLL, compareHands, deal, evaluate, historyFor, leave, legal, newTable, pokerViewFor, potsOf,
-  recordOf, remove, resetBankroll, running, seatOf, show, sit, topUp, type PokerState,
+  act, actForAbsent, addCpu, BANKROLL, compareHands, deal, dealAt, evaluate, historyFor, leave, legal, newTable, pokerViewFor, potsOf,
+  recordOf, remove, resetBankroll, running, seatOf, show, sit, sitOut, topUp, type PokerState,
 } from "../src/shared/poker";
 
 function rng(seed: number) {
@@ -242,4 +242,37 @@ it("plays 3,000 random hands without losing or inventing a chip", () => {
     if (h.showdown) expect(h.board).toHaveLength(5);
   }
   expect(side).toBeGreaterThan(50);
+});
+
+describe("dealing by itself", () => {
+  it("waits a few seconds, longer after a showdown and longest after an all-in", () => {
+    const t = table(2000, 2000);
+    t.changedAt = 0;
+    deal(t, "a", 0, rng(1), 101000);
+    expect(dealAt(t)).toBeNull();
+    act(t, "a", { do: "fold", seq: t.hand!.seq }, 101000);
+    expect(dealAt(t)).toBe(104500);
+    deal(t, "a", 1, rng(2), 105000);
+    const first = turn(t)!, h = () => t.hand!.seq;
+    act(t, first, { do: "raise", to: 1900, seq: h() }, 105000);
+    act(t, turn(t)!, { do: legal(t)!.canRaise ? "raise" : "call", to: legal(t)!.maxTo, seq: h() }, 105000);
+    if (turn(t)) act(t, turn(t)!, { do: "call", seq: h() }, 105000);
+    expect(t.hand).toMatchObject({ over: true, ran: 5 });
+    // The loser has nothing left (unless they split it), so there's no one to deal to until they buy more.
+    const broke = t.seats.find((x) => x?.stack === 0);
+    expect(broke).toBeTruthy();
+    expect(dealAt(t)).toBeNull();
+    broke!.stack = 500;
+    expect(dealAt(t)).toBe(105000 + 6000 + 2600 + 700);
+  });
+  it("gives newcomers a moment, and stops when only one person or only computers would play", () => {
+    const t = newTable();
+    sit(t, "a", "A", 2000);
+    expect(dealAt(t)).toBeNull();
+    addCpu(t, "a");
+    expect(dealAt(t)! - Date.now()).toBeGreaterThan(4000);
+    addCpu(t, "a");
+    sitOut(t, "a");
+    expect(dealAt(t)).toBeNull();
+  });
 });
