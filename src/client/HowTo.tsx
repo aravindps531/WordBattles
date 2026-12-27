@@ -97,6 +97,7 @@ export function PokerHowTo() {
       <li><b>All in:</b> if you run out of chips mid-hand you stay in, and can win only as much as you matched from each player.</li>
       <li><b>Showing:</b> the winner of a showdown shows their cards. Everyone else can keep theirs secret.</li>
       <li><b>Coming and going:</b> sit down or leave between hands. If someone has wandered off, <b>Nudge</b> them; after a minute you can play on without them (they check if it's free, otherwise fold).</li>
+      <li><b>Computer players:</b> anyone sitting can add up to three, and remove them again. They play a solid game and see only their own cards, just like you.</li>
       <li><b>Hands, best first:</b> royal flush, straight flush (five in a row, same suit), four of a kind, full house (three and two), flush (five of one suit), straight (five in a row), three of a kind, two pair, pair, high card.</li>
     </ul>
   );

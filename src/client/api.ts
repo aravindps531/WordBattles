@@ -162,7 +162,7 @@ export class Api {
       `/api/poker/${roomId}${since !== undefined ? `?since=${since}` : ""}`,
     );
   }
-  pokerDo(roomId: string, action: string, extra: { seq?: number; to?: number; amount?: number; afterHand?: number } = {}) {
+  pokerDo(roomId: string, action: string, extra: { seq?: number; to?: number; amount?: number; afterHand?: number; id?: string } = {}) {
     return this.req<PokerView>(`/api/poker/${roomId}`, { method: "POST", body: JSON.stringify({ do: action, ...extra }) });
   }
   pokerHistory(roomId: string) {

@@ -427,6 +427,7 @@ function summary(row: GameRow, playerId: string) {
 
 // ------------------------------------------------------------------ poker
 
+class AlreadyPlayed extends Error {}
 interface TableRow { state: string; version: number }
 const readTable = (env: Env, roomId: string) =>
   env.DB.prepare("SELECT state, version FROM poker_tables WHERE room_id = ?").bind(roomId).first<TableRow>();
@@ -472,19 +473,32 @@ async function handlePoker(req: Request, env: Env, ctx: ExecutionContext, url: U
     const { results } = await env.DB.prepare("SELECT player_id FROM room_members WHERE room_id = ?").bind(roomId).all<{ player_id: string }>();
     const members = new Set(results.map((r) => r.player_id));
     const v = Poker.pokerViewFor(t, me.id, version);
-    return json({ ...v, leaders: v.leaders.filter((l) => members.has(l.id)), roomTitle: await roomTitle(env, roomId) });
+    return json({ ...v, leaders: v.leaders.filter((l) => members.has(l.id) || Poker.isCpu(l.id)), roomTitle: await roomTitle(env, roomId) });
   };
 
   if (req.method === "GET") {
     const since = Number(url.searchParams.get("since") ?? NaN);
-    const row = await readTable(env, roomId);
+    let row = await readTable(env, roomId);
+    // Computer players act when someone at the table next checks for news. Whoever asks first makes the move.
+    if (row?.state.includes('"cpu:') && Poker.cpuDue(JSON.parse(row.state) as Poker.PokerState, Date.now())) {
+      try {
+        const { t, version } = await changeTable(env, roomId, (t) => {
+          if (!Poker.cpuDue(t, Date.now())) throw new AlreadyPlayed();
+          Poker.playCpu(t, rng);
+        });
+        return view(t, version);
+      } catch (e) {
+        if (!(e instanceof AlreadyPlayed)) throw e;
+        row = await readTable(env, roomId);
+      }
+    }
     const version = row?.version ?? 0;
     if (since === version) return json({ unchanged: true, version });
     return view(row ? JSON.parse(row.state) as Poker.PokerState : Poker.newTable(), version);
   }
   if (req.method !== "POST") throw new HttpError(405, "Method not allowed.");
 
-  const input = await body<{ do?: string; seq?: number; to?: number; amount?: number; afterHand?: number }>(req);
+  const input = await body<{ do?: string; seq?: number; to?: number; amount?: number; afterHand?: number; id?: string }>(req);
   let nudge: string | null = null;
   const { t, version } = await changeTable(env, roomId, (t) => {
     const now = Date.now();
@@ -494,6 +508,8 @@ async function handlePoker(req: Request, env: Env, ctx: ExecutionContext, url: U
       case "deal": return Poker.deal(t, me.id, input.afterHand, rng, now);
       case "sit": return Poker.sit(t, me.id, me.name, input.amount);
       case "top-up": return Poker.topUp(t, me.id, input.amount);
+      case "add-cpu": return Poker.addCpu(t, me.id);
+      case "remove-cpu": return Poker.removeCpu(t, me.id, input.id);
       case "leave": return Poker.leave(t, me.id);
       case "stay": return Poker.stay(t, me.id);
       case "sit-out": return Poker.sitOut(t, me.id);
@@ -502,7 +518,7 @@ async function handlePoker(req: Request, env: Env, ctx: ExecutionContext, url: U
       case "act-for": return Poker.actForAbsent(t, me.id, me.name, input.seq, now);
       case "nudge": {
         const p = Poker.running(t) && t.hand.toAct !== null ? t.hand.players[t.hand.toAct] : null;
-        if (!p || p.id === me.id) throw new HttpError(400, "There's no one to nudge.");
+        if (!p || p.id === me.id || Poker.isCpu(p.id)) throw new HttpError(400, "There's no one to nudge.");
         if (now - (t.nudgedAt ?? 0) < 20_000) throw new HttpError(429, "They've just been nudged. Give them a moment.");
         t.nudgedAt = now;
         nudge = p.id;

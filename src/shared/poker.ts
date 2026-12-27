@@ -2,6 +2,8 @@
  * Texas Hold'em: one no-limit cash table per room, for play chips only.
  * Pure rules, no I/O. The server holds the deck and everyone's cards; `pokerViewFor` hides them.
  */
+import { decide, type Choice, type Spot } from "./pokerbot";
+
 export type Rng = (n: number) => number;
 export const SMALL_BLIND = 5;
 export const BIG_BLIND = 10;
@@ -19,7 +21,9 @@ const STREETS = ["Pre-flop", "Flop", "Turn", "River"];
 export class PokerError extends Error {}
 const fail = (m: string): never => { throw new PokerError(m); };
 
-export interface Account { id: string; name: string; balance: number; granted: number; hands: number; resets: number }
+export interface Account { id: string; name: string; balance: number; granted: number; hands: number; resets: number;
+  seen?: number; played?: number; // hands dealt and hands chosen to play, so the computer can tell loose players from careful ones
+}
 export interface Seat {
   id: string; name: string; stack: number;
   sitOut: boolean;   // skipped when the next hand is dealt
@@ -172,7 +176,7 @@ function cashOut(t: PokerState, i: number) {
 export function leave(t: PokerState, id: string) {
   const s = mySeat(t, id);
   if (inHand(t, id)) s.leaving = true;
-  else cashOut(t, seatOf(t, id));
+  else { cashOut(t, seatOf(t, id)); if (!running(t)) tidyCpus(t); }
 }
 
 /** "I'm staying after all", or back from sitting out. */
@@ -195,7 +199,71 @@ export function remove(t: PokerState, id: string, now = Date.now()) {
     mySeat(t, id).leaving = true;
     const i = t.hand!.players.findIndex((p) => p.id === id);
     if (!t.hand!.players[i].folded) foldPlayer(t, i, now);
-  } else cashOut(t, seatOf(t, id));
+  } else { cashOut(t, seatOf(t, id)); if (!running(t)) tidyCpus(t); }
+}
+
+// ------------------------------------------------------------------ computer players
+
+const CPU_NAMES = ["Chip", "Dot", "Max"];
+export const MAX_CPUS = CPU_NAMES.length;
+/** Long enough to look like a moment's thought. */
+export const CPU_DELAY_MS = 1000;
+export const isCpu = (id: string) => id.startsWith("cpu:");
+const cpuId = (name: string) => `cpu:${name.toLowerCase()}`;
+
+/** Anyone sitting at the table can add a computer player; it buys in for the maximum. */
+export function addCpu(t: PokerState, by: string) {
+  mySeat(t, by);
+  const name = CPU_NAMES.find((n) => seatOf(t, cpuId(n)) < 0) ?? fail(`There can be up to ${MAX_CPUS} computer players.`);
+  sit(t, cpuId(name), name, Math.min(MAX_BUY_IN, fundCpu(t, cpuId(name), name).balance));
+}
+
+export function removeCpu(t: PokerState, by: string, id: unknown) {
+  mySeat(t, by);
+  if (typeof id !== "string" || !isCpu(id)) return fail("That isn't a computer player.");
+  leave(t, id);
+}
+
+function fundCpu(t: PokerState, id: string, name: string): Account {
+  const acc = accountOf(t, id, name);
+  if (acc.balance < MAX_BUY_IN) { acc.balance += BANKROLL; acc.granted += BANKROLL; acc.resets++; }
+  return acc;
+}
+
+/** Computer players top themselves up, and don't sit on alone once everyone else has gone. */
+function tidyCpus(t: PokerState) {
+  const people = t.seats.some((s) => s && !isCpu(s.id));
+  t.seats.forEach((s, i) => {
+    if (!s || !isCpu(s.id)) return;
+    if (!people) return cashOut(t, i);
+    if (s.stack < MAX_BUY_IN / 2) { fundCpu(t, s.id, s.name); s.topUp = MAX_BUY_IN - s.stack; doTopUp(t, s); }
+  });
+}
+
+/** Everything the player to act is entitled to know, and nothing else. */
+export function spotFor(t: PokerState): Spot {
+  const h = t.hand!, me = h.toAct!;
+  return {
+    hole: h.players[me].hole, board: h.board, street: h.street, bigBlind: BIG_BLIND, me, currentBet: h.currentBet, legal: legal(t)!,
+    button: h.players.findIndex((p) => p.seat === h.button),
+    players: h.players.map((p) => {
+      const a = t.accounts[p.id];
+      return {
+        id: p.id, folded: p.folded, allIn: p.allIn, stack: t.seats[p.seat]!.stack, bet: p.bet,
+        loose: ((a.played ?? 0) + 15 * 0.4) / ((a.seen ?? 0) + 15), // assume average until we've seen them play
+      };
+    }),
+    log: h.log,
+  };
+}
+
+export const cpuToAct = (t: PokerState): boolean => running(t) && t.hand.toAct !== null && isCpu(t.hand.players[t.hand.toAct].id);
+export const cpuDue = (t: PokerState, now: number): boolean => cpuToAct(t) && now - t.hand!.actAt >= CPU_DELAY_MS;
+
+export function playCpu(t: PokerState, rng: Rng, now = Date.now()) {
+  const h = t.hand!, id = h.players[h.toAct!].id;
+  const c: Choice = decide(spotFor(t), rng);
+  act(t, id, { ...c, seq: h.seq }, now);
 }
 
 // ------------------------------------------------------------------ playing a hand
@@ -232,7 +300,7 @@ export function deal(t: PokerState, id: string, afterHand: unknown, rng: Rng, no
     no: t.handNo, button, sb, bb, deck, board: [], street: 0, players, currentBet: BIG_BLIND, minRaise: BIG_BLIND,
     toAct: null, seq: 0, actAt: now, at: now, over: false, showdown: false, wins: [], log: [],
   };
-  for (const p of players) t.accounts[p.id].hands++;
+  for (const p of players) { const a = t.accounts[p.id]; a.hands++; a.seen = (a.seen ?? 0) + 1; }
   const at = (seat: number) => players.findIndex((p) => p.seat === seat);
   pay(t, h, at(sb), SMALL_BLIND, "small");
   pay(t, h, at(bb), BIG_BLIND, "big");
@@ -319,8 +387,12 @@ function turnOf(t: PokerState, seq: unknown): number {
 export function act(t: PokerState, id: string, a: { do: unknown; to?: unknown; seq: unknown }, now = Date.now()) {
   const i = turnOf(t, a.seq);
   const h = t.hand!, p = h.players[i];
+  let paid = false; // first time they choose to put chips in before the flop
   if (p.id !== id) fail("It's not your turn.");
   const l = legal(t)!;
+  if (h.street === 0 && (a.do === "raise" || a.do === "call") && !h.log.some((e) => e.id === id && (e.k === "call" || e.k === "raise"))) {
+    paid = true;
+  }
   if (a.do === "fold") return foldPlayer(t, i, now);
   if (a.do === "check") {
     if (l.call > 0) fail(`It's ${l.call} to call.`);
@@ -340,6 +412,7 @@ export function act(t: PokerState, id: string, a: { do: unknown; to?: unknown; s
     if (by >= h.minRaise) { h.minRaise = by; for (const o of h.players) o.acted = false; }
     h.currentBet = to;
   } else fail("Unknown action.");
+  if (paid) t.accounts[id].played = (t.accounts[id].played ?? 0) + 1;
   p.acted = true;
   moveOn(t, i, now);
 }
@@ -350,6 +423,7 @@ export function actForAbsent(t: PokerState, by: string, byName: string, seq: unk
   const i = turnOf(t, seq);
   const h = t.hand!, p = h.players[i];
   if (p.id === by) fail("It's your turn.");
+  if (isCpu(p.id)) fail("The computer is about to play.");
   if (now - h.actAt < STALL_MS) fail("Give them a little longer.");
   t.seats[p.seat]!.sitOut = true;
   if (legal(t)!.call > 0) return foldPlayer(t, i, now, byName);
@@ -412,6 +486,7 @@ function finish(t: PokerState, now: number) {
     if (s.leaving) cashOut(t, i);
     else if (s.topUp) doTopUp(t, s);
   });
+  tidyCpus(t);
 }
 
 /** Show your cards after the hand, until the next one is dealt. */

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import {
-  describeLog, evaluate, MAX_BUY_IN, MAX_SEATS, MIN_BUY_IN, STALL_MS, streetName,
+  CPU_DELAY_MS, describeLog, evaluate, isCpu, MAX_BUY_IN, MAX_CPUS, MAX_SEATS, MIN_BUY_IN, STALL_MS, streetName,
   type Card, type HandRecord, type Legal, type PokerView, type SeatView,
 } from "../shared/poker";
 import type { Api } from "./api";
@@ -73,6 +73,14 @@ export function PokerPage({ api, token, roomId }: { api: Api; token: string; roo
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
   }, [refresh]);
 
+  // A computer player moves when asked, so look again as soon as it has had its moment to think.
+  const cpuTurn = !!view?.hand?.toAct && isCpu(view.hand.toAct);
+  useEffect(() => {
+    if (!cpuTurn) return;
+    const t = setTimeout(refresh, Math.max(100, CPU_DELAY_MS + 80 - (Date.now() - since.current)));
+    return () => clearTimeout(t);
+  }, [cpuTurn, view?.version, refresh]);
+
   const act = async (action: string, extra: Parameters<Api["pokerDo"]>[2] = {}) => {
     if (busy) return false;
     setBusy(true); setMsg(null);
@@ -94,6 +102,7 @@ export function PokerPage({ api, token, roomId }: { api: Api; token: string; roo
   const board = h?.board.slice(0, boardShown) ?? [];
   const actor = h?.toAct ? h.names[h.toAct] : null;
   const stalled = !!actor && now - since.current > STALL_MS;
+  const cpus = view.seats.filter((s) => isCpu(s.id));
   const have = h?.myCards && !h.iFolded ? evaluate([...h.myCards, ...board]).name : null;
 
   // Everyone sits evenly round the table, with you at the bottom.
@@ -104,7 +113,7 @@ export function PokerPage({ api, token, roomId }: { api: Api; token: string; roo
     : settled ? h.wins.map((w) => `${w.id === view.me ? "You win" : `${w.name} wins`} ${num(w.amount)}${w.hand ? ` with ${w.hand.charAt(0).toLowerCase()}${w.hand.slice(1)}` : ""}.`).join(" ")
     : h.over ? "All in. Dealing the rest of the cards..."
     : myTurn ? (view.legal!.call ? `Your turn. ${num(view.legal!.call)} to call.` : "Your turn. You can check for free.")
-    : `Waiting for ${actor}.`;
+    : cpuTurn ? `${actor} is thinking...` : `Waiting for ${actor}.`;
 
   return (
     <div class="poker">
@@ -160,7 +169,7 @@ export function PokerPage({ api, token, roomId }: { api: Api; token: string; roo
 
         {view.legal && mine && <Actions key={h!.seq} l={view.legal} bet={mine.bet} busy={busy} onAct={(a, to) => act(a, { to, seq: h!.seq })} />}
 
-        {live && actor && !myTurn && mine && (
+        {live && actor && !myTurn && mine && !cpuTurn && (
           <div class="row">
             <button class="btn" disabled={busy} onClick={async () => { if (await act("nudge")) setMsg(`${actor} has been nudged.`); }}>Nudge {actor}</button>
             {stalled && <button class="btn" disabled={busy} onClick={() => act("act-for", { seq: h!.seq })}>Play on without {actor}</button>}
@@ -200,6 +209,18 @@ export function PokerPage({ api, token, roomId }: { api: Api; token: string; roo
               : `${num(mine.topUp)} more chips arrive when this hand ends.`}
           </p>
         )}
+        {mine && (
+          <div class="cpu-row">
+            {cpus.length < MAX_CPUS && view.seats.length < MAX_SEATS && (
+              <button class="btn" disabled={busy} onClick={() => act("add-cpu")}>Add a computer player</button>
+            )}
+            {cpus.map((s) => (
+              <button key={s.id} class="btn" disabled={busy || s.leaving} onClick={() => act("remove-cpu", { id: s.id })}>
+                {s.leaving ? `${s.name} leaves after this hand` : `Remove ${s.name}`}
+              </button>
+            ))}
+          </div>
+        )}
         {mine && !live && view.seats.length < MAX_SEATS && (
           <button class="link-btn small" disabled={busy} onClick={async () => { if (await act("invite")) setMsg("Everyone else in the room has been called."); }}>Call the others to the table</button>
         )}
@@ -219,7 +240,8 @@ function PlayerBox({ s, me, live, settled, dealer, turn, style }: {
     <div class={`pbox ${turn ? "turn" : ""} ${won ? "won" : ""} ${live && !inIt ? "dim" : ""}`} style={style}>
       {!me && inIt && (live || cards) && <span class="pbox-cards"><CardFace c={cards?.[0] ?? null} /><CardFace c={cards?.[1] ?? null} /></span>}
       <span class="pbox-in">
-        <span class="pbox-name">{me ? "You" : s.name}{dealer && <b class="dealer" title="Dealer">D</b>}</span>
+        <span class="pbox-name">{me ? "You" : s.name}{isCpu(s.id) && <span class="cpu-tag">CPU</span>}</span>
+        {dealer && <i class="dealer" title="Dealer">D</i>}
         <b>{num(s.stack - (live ? s.won : 0))}</b>
       </span>
       {note && <span class="pbox-note">{note}</span>}
@@ -301,7 +323,7 @@ function Leaders({ view, onClose }: { view: PokerView; onClose: () => void }) {
               <thead><tr><th>Player</th><th>Won or lost</th><th>Chips</th><th>Hands</th></tr></thead>
               <tbody>{view.leaders.map((l) => (
                 <tr key={l.id}>
-                  <td>{l.id === view.me ? "You" : l.name}{l.resets > 0 && <span class="muted small"> (reset {l.resets}×)</span>}</td>
+                  <td>{l.id === view.me ? "You" : l.name}{isCpu(l.id) && <span class="cpu-tag">CPU</span>}{l.resets > 0 && <span class="muted small"> (reset {l.resets}×)</span>}</td>
                   <td class={l.profit > 0 ? "up" : l.profit < 0 ? "down" : ""}>{signed(l.profit)}</td><td>{num(l.total)}</td><td>{l.hands}</td>
                 </tr>
               ))}</tbody>
