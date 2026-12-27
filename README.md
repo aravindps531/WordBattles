@@ -1,6 +1,6 @@
 # Sarathys' Game Room
 
-Private family games built to be played a few moves a day across time zones: **Word Battles** (2 to 4 players), **Chess** (against family or the computer), **Go** and **Sea Battle**. Each game has a "How to play" guide that opens the first time (players can hide it; the ? button brings it back).
+Private family games built to be played a few moves a day across time zones: **Word Battles** (2 to 4 players), **Chess** (against family or the computer), **Go**, **Sea Battle** and **Gin Rummy**. Each game has a "How to play" guide that opens the first time (players can hide it; the ? button brings it back).
 
 ## Rooms
 
@@ -39,6 +39,14 @@ Every family member can watch games they aren't playing in ("Family games to wat
 - After two passes, both players mark dead groups (the score updates live) and accept, or resume play.
 - Move confirmation, optional beginner hints (stones that can be captured next move), takebacks with consent, move replay, chat.
 - No computer opponent yet.
+
+## Gin Rummy
+
+- Two players (family or the computer), ten cards each, first to 100. Knock with 10 or less; gin +25; undercut +25. No box or game bonuses. Deals alternate, and a deal that runs out (two cards left) scores nothing and is dealt again.
+- Melds, lay-offs and scores are always worked out in each player's best interest (`src/shared/gin.ts`). Ties go to the melds that leave the fewest lay-offs.
+- The next hand is dealt as soon as one ends; each player sees how the last one finished when they next open the game.
+- The deck and the other hand never leave the server until the deal ends. Cards picked up from the pile, and all discards, stay visible to both, since games can last days.
+- The computer (`src/shared/ginbot.ts`) sees only what a person in its seat could.
 
 ## Sea Battle
 

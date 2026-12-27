@@ -3,6 +3,7 @@ import type { HandRecord, PokerView } from "../shared/poker";
 import type { CardPlay, GameView, PlacedTile } from "../shared/engine";
 import type { ChessView, Color } from "../shared/chess";
 import type { GoColor, GoView } from "../shared/go";
+import type { Card, GinView } from "../shared/gin";
 import type { SeaCpu, SeaView, Ship } from "../shared/seabattle";
 
 export interface GameSummary {
@@ -76,7 +77,23 @@ export interface SeaSummary {
   endText: string | null;
 }
 
-export type AnySummary = (GameSummary | ChessSummary | GoSummary | SeaSummary) & { unreadChat?: number };
+export interface GinSummary {
+  kind: "gin";
+  id: string;
+  status: "active" | "finished";
+  updatedAt: number;
+  opponent: string;
+  dealNo: number;
+  myTurn: boolean;
+  turnName: string;
+  myScore: number;
+  theirScore: number;
+  lastMove: string | null;
+  winnerIsMe: boolean | null;
+  endText: string | null;
+}
+
+export type AnySummary = (GameSummary | ChessSummary | GoSummary | SeaSummary | GinSummary) & { unreadChat?: number };
 
 export interface LiveTry { playerId: string; name: string; tiles: { r: number; c: number; l: string; b?: boolean }[]; at: number }
 
@@ -84,7 +101,7 @@ export interface ChatMessage { id: number; playerId: string; name: string; body:
 
 export interface WatchSummary {
   id: string;
-  kind: "words" | "chess" | "go" | "sea";
+  kind: "words" | "chess" | "go" | "sea" | "gin";
   variant?: Variant;
   title: string;
   status: "active" | "finished";
@@ -185,6 +202,15 @@ export class Api {
     return this.req<GameView>(`/api/games/${id}/move`, {
       method: "POST", body: JSON.stringify({ version, action, ...extra }),
     });
+  }
+  createGin(opts: { opponentId?: string; cpu?: boolean }) {
+    return this.req<{ id: string }>("/api/gin", { method: "POST", body: JSON.stringify({ ...opts, roomId: this.room }) });
+  }
+  gin(id: string, since?: number) {
+    return this.req<GinView | { unchanged: true; version: number }>(`/api/gin/${id}${since !== undefined ? `?since=${since}` : ""}`);
+  }
+  ginAction(id: string, version: number, action: string, card?: Card) {
+    return this.req<GinView>(`/api/gin/${id}/action`, { method: "POST", body: JSON.stringify({ version, action, card }) });
   }
   createChess(opts: { opponentId?: string; cpuLevel?: number; color: "w" | "b" | "random" }) {
     return this.req<{ id: string }>("/api/chess", { method: "POST", body: JSON.stringify({ ...opts, roomId: this.room }) });

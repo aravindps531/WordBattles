@@ -12,6 +12,7 @@ import {
 import * as Go from "../shared/go";
 import * as Poker from "../shared/poker";
 import * as Sea from "../shared/seabattle";
+import * as Gin from "../shared/gin";
 import { sendPush, type VapidKeys } from "./webpush";
 
 export interface Env {
@@ -192,9 +193,10 @@ async function removeFromRoom(env: Env, roomId: string, playerId: string) {
       if (st.kind === "chess") { const g = st as ChessState; const c = colorOf(g, playerId); if (c) resign(g, c); }
       else if (st.kind === "go") { const g = st as Go.GoState; const c = Go.colorOf(g, playerId); if (c) Go.resign(g, c); }
       else if (st.kind === "sea") { const g = st as Sea.SeaState; const s = Sea.seatOf(g, playerId); if (s !== null) Sea.resign(g, s); }
+      else if (st.kind === "gin") { const g = st as Gin.GinState; const s = Gin.seatOf(g, playerId); if (s !== null) Gin.resign(g, s); }
       else { const g = st as GameState; const seat = g.seats.indexOf(playerId); if (seat >= 0 && !g.resigned[seat]) applyResign(g, seat); }
     } catch { /* already over */ }
-    const done = st.kind === "go" ? (st as Go.GoState).phase === "finished" : st.kind === "sea" ? (st as Sea.SeaState).phase === "finished"
+    const done = st.kind === "go" ? (st as Go.GoState).phase === "finished" : st.kind === "sea" || st.kind === "gin" ? (st as Sea.SeaState | Gin.GinState).phase === "finished"
       : (st as { status?: string }).status === "finished";
     await env.DB.prepare("UPDATE games SET state = ?, version = version + 1, status = ?, updated_at = ? WHERE id = ?")
       .bind(JSON.stringify(st), done ? "finished" : "active", now, row.id).run();
@@ -428,9 +430,35 @@ function seaSummary(row: GameRow, g: Sea.SeaState, playerId: string) {
   };
 }
 
+function ginSummary(row: GameRow, g: Gin.GinState, playerId: string) {
+  const seat = Gin.seatOf(g, playerId)!, them = Gin.other(seat);
+  return {
+    id: row.id,
+    kind: "gin" as const,
+    status: g.phase === "finished" ? "finished" as const : "active" as const,
+    updatedAt: row.updated_at,
+    opponent: g.players[them].name,
+    dealNo: g.deal?.no ?? g.results.length,
+    myTurn: g.deal?.turn === seat,
+    turnName: g.deal ? g.players[g.deal.turn].name : "",
+    myScore: g.scores[seat],
+    theirScore: g.scores[them],
+    lastMove: ginLast(g),
+    winnerIsMe: g.result ? g.result.winner === seat : null,
+    endText: g.phase === "finished" ? Gin.describeEnd(g) : null,
+  };
+}
+
+/** The last thing that happened: in this deal, or how the one before it ended. */
+function ginLast(g: Gin.GinState): string | null {
+  const names: [string, string] = [g.players[0].name, g.players[1].name];
+  const last = g.results[g.results.length - 1];
+  return (g.deal && Gin.describeLast(g.deal.log, names)) ?? (last ? Gin.describeDeal(last, names) : null);
+}
+
 /** A short description of any game, for people watching rather than playing. */
 function watchSummary(row: GameRow) {
-  const parsed = JSON.parse(row.state) as GameState | ChessState | Go.GoState | Sea.SeaState;
+  const parsed = JSON.parse(row.state) as GameState | ChessState | Go.GoState | Sea.SeaState | Gin.GinState;
   const base = { id: row.id, updatedAt: row.updated_at };
   if ((parsed as ChessState).kind === "chess") {
     const g = parsed as ChessState;
@@ -450,6 +478,17 @@ function watchSummary(row: GameRow) {
       status: g.phase === "finished" ? "finished" : "active", turnName: g.phase === "scoring" ? "Counting" : Go.playerOf(g, Go.turnOf(g)).name,
       lastMove: last ? `${Go.playerOf(g, last.color).name} ${last.point === null ? "passed" : `played ${Go.pointName(g.size, last.point)}`}` : null,
       endText: g.phase === "finished" ? Go.describeGoEnd(g) : null,
+    };
+  }
+  if ((parsed as Gin.GinState).kind === "gin") {
+    const g = parsed as Gin.GinState;
+    return {
+      ...base, kind: "gin" as const, title: `${g.players[0].name} vs ${g.players[1].name}`,
+      status: g.phase === "finished" ? "finished" as const : "active" as const,
+      turnName: g.deal ? g.players[g.deal.turn].name : "",
+      scores: g.players.map((p, i) => ({ name: p.name, score: g.scores[i] })),
+      lastMove: ginLast(g),
+      endText: g.phase === "finished" ? Gin.describeEnd(g) : null,
     };
   }
   if ((parsed as Sea.SeaState).kind === "sea") {
@@ -475,8 +514,9 @@ function watchSummary(row: GameRow) {
 }
 
 function summary(row: GameRow, playerId: string) {
-  const parsed = JSON.parse(row.state) as GameState | ChessState | Go.GoState | Sea.SeaState;
+  const parsed = JSON.parse(row.state) as GameState | ChessState | Go.GoState | Sea.SeaState | Gin.GinState;
   if ((parsed as Sea.SeaState).kind === "sea") return seaSummary(row, parsed as Sea.SeaState, playerId);
+  if ((parsed as Gin.GinState).kind === "gin") return ginSummary(row, parsed as Gin.GinState, playerId);
   if ((parsed as ChessState).kind === "chess") return chessSummary(row, parsed as ChessState, playerId);
   if ((parsed as Go.GoState).kind === "go") return goSummary(row, parsed as Go.GoState, playerId);
   const g = parsed as GameState;
@@ -1037,6 +1077,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   if (path.startsWith("/api/chess")) return handleChess(req, env, ctx, url, me);
   if (path === "/api/go" || path.startsWith("/api/go/")) return handleGo(req, env, ctx, url, me);
   if (path === "/api/sea" || path.startsWith("/api/sea/")) return handleSea(req, env, ctx, url, me);
+  if (path === "/api/gin" || path.startsWith("/api/gin/")) return handleGin(req, env, ctx, url, me);
 
   // Lets the client preview words without shipping the full list (fallback path).
   if (path === "/api/words/check" && method === "POST") {
@@ -1182,8 +1223,8 @@ async function handleChat(
       "SELECT player_id FROM game_players WHERE game_id = ? AND player_id != ?",
     ).bind(gameId, me.id).all<{ player_id: string }>();
     const kind = await env.DB.prepare("SELECT kind, room_id FROM games WHERE id = ?").bind(gameId).first<{ kind: string; room_id: string }>();
-    const seg = kind?.kind === "chess" ? "c" : kind?.kind === "go" ? "go" : kind?.kind === "sea" ? "sea" : "g";
-    const label = kind?.kind === "chess" ? "Chess" : kind?.kind === "go" ? "Go" : kind?.kind === "sea" ? "Sea Battle" : "Word Battles";
+    const seg = kind?.kind === "chess" ? "c" : kind?.kind === "go" ? "go" : kind?.kind === "sea" ? "sea" : kind?.kind === "gin" ? "gin" : "g";
+    const label = kind?.kind === "chess" ? "Chess" : kind?.kind === "go" ? "Go" : kind?.kind === "sea" ? "Sea Battle" : kind?.kind === "gin" ? "Gin Rummy" : "Word Battles";
     const preview = clean.length > 140 ? `${clean.slice(0, 137)}...` : clean;
     ctx.waitUntil(notify(env, url.origin, others.map((o) => o.player_id), (p) => ({
       title: `${me.name} (${label} chat)`,
@@ -1584,6 +1625,102 @@ async function handleSea(req: Request, env: Env, ctx: ExecutionContext, url: URL
   throw new HttpError(404, "Not found.");
 }
 
+// ------------------------------------------------------------------ gin rummy
+
+async function handleGin(req: Request, env: Env, ctx: ExecutionContext, url: URL, me: Player): Promise<Response> {
+  const path = url.pathname;
+  const method = req.method;
+  const origin = url.origin;
+
+  if (path === "/api/gin" && method === "POST") {
+    const input = await body<{ opponentId?: string; cpu?: boolean; roomId?: string }>(req);
+    const roomId = await requireRoomMember(env, input.roomId, me.id);
+    let opp: Gin.GinSide;
+    if (input.cpu === true) opp = { cpu: true, name: "Computer" };
+    else {
+      if (!input.opponentId || input.opponentId === me.id) throw new HttpError(400, "Pick an opponent.");
+      const p = await env.DB.prepare("SELECT id, name FROM players WHERE id = ?").bind(input.opponentId)
+        .first<{ id: string; name: string }>();
+      if (!p) throw new HttpError(400, "Unknown player.");
+      await requireAllInRoom(env, roomId, [p.id]);
+      opp = { id: p.id, name: p.name };
+    }
+    const g = Gin.createGin({ id: me.id, name: me.name }, opp, rng);
+    Gin.runCpu(g, rng);
+    const id = randomId(8);
+    const now = Date.now();
+    const humans = g.players.map(Gin.sideId).filter((x): x is string => !!x);
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO games (id, state, version, status, created_by, created_at, updated_at, kind, room_id) VALUES (?, ?, 0, 'active', ?, ?, ?, 'gin', ?)")
+        .bind(id, JSON.stringify(g), me.id, now, now, roomId),
+      ...humans.map((pid, seat) => env.DB.prepare("INSERT INTO game_players (game_id, player_id, seat) VALUES (?, ?, ?)").bind(id, pid, seat)),
+    ]);
+    if (!Gin.isCpu(opp)) {
+      ctx.waitUntil(notify(env, origin, [opp.id], (p) => ({
+        title: `New Gin Rummy game with ${me.name}`,
+        body: `First to ${Gin.TARGET} points. ${g.deal!.turn === 1 ? "You go first!" : `${me.name} goes first.`}`,
+        url: `/p/${p.token}/gin/${id}`,
+        tag: `gin-${id}`,
+      }), roomId));
+    }
+    return json({ id }, 201);
+  }
+
+  let m = /^\/api\/gin\/([\w-]+)$/.exec(path);
+  if (m && method === "GET") {
+    const row = await loadGame(env, m[1]);
+    await requireCanView(env, me, row);
+    const since = url.searchParams.get("since");
+    if (since !== null && Number(since) === row.version) return json({ unchanged: true, version: row.version });
+    const g = JSON.parse(row.state) as Gin.GinState;
+    if (g.kind !== "gin") throw new HttpError(404, "Game not found.");
+    return json({ ...Gin.ginViewFor(g, me.id, row.id, row.version), roomTitle: await roomTitle(env, row.room_id) }); // people watching get neither hand
+  }
+
+  m = /^\/api\/gin\/([\w-]+)\/action$/.exec(path);
+  if (m && method === "POST") {
+    const input = await body<{ version?: number; action?: string; card?: string }>(req);
+    const row = await loadGame(env, m[1]);
+    const g = JSON.parse(row.state) as Gin.GinState;
+    if (g.kind !== "gin") throw new HttpError(404, "Game not found.");
+    const seat = Gin.seatOf(g, me.id);
+    if (seat === null) throw new HttpError(403, "You are not in this game.");
+    if (input.version !== row.version) throw new HttpError(409, "The game changed since you loaded it. Refreshing...");
+    const deals = g.results.length;
+    switch (input.action) {
+      case "pass": Gin.pass(g, seat); break;
+      case "take": Gin.take(g, seat); break;
+      case "draw": Gin.draw(g, seat); break;
+      case "discard": Gin.discard(g, seat, input.card, rng); break;
+      case "knock": Gin.knock(g, seat, input.card, rng); break;
+      case "resign": Gin.resign(g, seat); break;
+      default: throw new HttpError(400, "Unknown action.");
+    }
+    Gin.runCpu(g, rng);
+
+    const res = await env.DB.prepare(
+      "UPDATE games SET state = ?, version = version + 1, status = ?, updated_at = ? WHERE id = ? AND version = ?",
+    ).bind(JSON.stringify(g), g.phase === "finished" ? "finished" : "active", Date.now(), row.id, row.version).run();
+    if (!res.meta.changes) throw new HttpError(409, "The game changed at the same time. Please try again.");
+
+    const them = Gin.other(seat), oppId = Gin.sideId(g.players[them]);
+    if (oppId) {
+      const names: [string, string] = [g.players[0].name, g.players[1].name];
+      const goes = g.deal?.turn === them;
+      const note = g.phase === "finished" ? { title: `Gin Rummy with ${me.name}: game over`, body: Gin.describeEnd(g) }
+        : g.results.length > deals ? {
+          title: `Gin Rummy with ${me.name}: deal over`,
+          body: `${Gin.describeDeal(g.results[deals], names)} ${goes ? "The next hand is dealt and you go first." : "The next hand is dealt."}`,
+        }
+        : goes ? { title: `Your turn vs ${me.name} (Gin Rummy)`, body: Gin.describeLast(g.deal!.log, names) ?? "" } : null;
+      if (note) ctx.waitUntil(notify(env, origin, [oppId], (p) => ({ ...note, url: `/p/${p.token}/gin/${row.id}`, tag: `gin-${row.id}` }), row.room_id));
+    }
+    return json(Gin.ginViewFor(g, me.id, row.id, row.version + 1));
+  }
+
+  throw new HttpError(404, "Not found.");
+}
+
 /** Serves the app shell for personal links, pointing at a per-player manifest
  *  so "Add to Home Screen" opens straight into that person's link. */
 async function serveShell(req: Request, env: Env, token: string): Promise<Response> {
@@ -1616,7 +1753,7 @@ export default {
       return env.ASSETS.fetch(req);
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message }, e.status);
-      if (e instanceof MoveError || e instanceof ChessError || e instanceof Go.GoError || e instanceof Sea.SeaError || e instanceof Poker.PokerError) return json({ error: e.message }, 422);
+      if (e instanceof MoveError || e instanceof ChessError || e instanceof Go.GoError || e instanceof Sea.SeaError || e instanceof Poker.PokerError || e instanceof Gin.GinError) return json({ error: e.message }, 422);
       console.error(e);
       return json({ error: "Something went wrong. Please try again." }, 500);
     }

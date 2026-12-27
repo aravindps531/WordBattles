@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 
-export type HowToKey = "words" | "chess" | "go" | "sea" | "poker";
+export type HowToKey = "words" | "chess" | "go" | "sea" | "gin" | "poker";
 const storageKey = (k: HowToKey) => `swb-howto-hidden-${k}`;
 
 function isHidden(k: HowToKey): boolean {
@@ -100,6 +100,25 @@ export function PokerHowTo() {
       <li><b>Coming and going:</b> sit down or leave between hands. If someone has wandered off, <b>Nudge</b> them; after a minute you can play on without them (they check if it's free, otherwise fold).</li>
       <li><b>Computer players:</b> anyone sitting can add up to three, and remove them again. They play a solid game and see only their own cards, just like you.</li>
       <li><b>Hands, best first:</b> royal flush, straight flush (five in a row, same suit), four of a kind, full house (three and two), flush (five of one suit), straight (five in a row), three of a kind, two pair, pair, high card.</li>
+    </ul>
+  );
+}
+
+export function GinHowTo() {
+  return (
+    <ul>
+      <li><b>Goal:</b> be first to 100 points, over as many deals as it takes. In each deal, turn your ten cards into groups and leave as few points unmatched as you can.</li>
+      <li><b>Groups</b> are three or four of the same rank (7 7 7), or three or more in a row of one suit (4 5 6 of hearts). The ace is low only: A 2 3 counts, Q K A doesn't. A card can be in only one group.</li>
+      <li><b>Unmatched points:</b> an ace is 1, jacks, queens and kings are 10, the rest are their number. The total is always shown above your cards, and coloured lines mark your groups.</li>
+      <li><b>Your turn:</b> draw from the deck or take the top discard, then discard one card. You can't put back the card you just took from the pile.</li>
+      <li><b>The start of a deal:</b> the opening card is offered to the player who didn't deal, then to the dealer. If both pass, the first player draws from the deck.</li>
+      <li><b>Knock</b> to end the deal when your discard leaves 10 unmatched points or fewer. You win the difference between your totals.</li>
+      <li><b>Laying off:</b> after a knock, the other player's leftover cards are added to the knocker's groups wherever they fit. This is done for you.</li>
+      <li><b>Undercut:</b> if the other player ends up with the same total or lower, they win the difference plus 25 instead.</li>
+      <li><b>Gin:</b> go out with nothing unmatched and you win the other player's total plus 25. They can't lay off and can't undercut you.</li>
+      <li>If only two cards are left in the deck, the deal ends with no score.</li>
+      <li><b>Your cards:</b> tap one to choose it, drag to move it, or tap <b>Sort</b> to group them.</li>
+      <li>Cards your opponent picked from the pile are shown face up until they discard them, because you both saw them taken. Everything else stays hidden until the deal ends.</li>
     </ul>
   );
 }

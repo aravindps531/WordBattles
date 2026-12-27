@@ -5,6 +5,7 @@ import { AdminPage } from "./Admin";
 import { ChessPage } from "./Chess";
 import { GamePage } from "./Game";
 import { GoPage } from "./GoGame";
+import { GinPage } from "./GinGame";
 import { SeaPage } from "./SeaGame";
 import { HomePage } from "./Home";
 import { JoinPage } from "./Join";
@@ -31,7 +32,7 @@ function OfflineRoute({ path }: { path: string }) {
 
 function App() {
   const path = location.pathname;
-  const m = /^\/p\/([\w-]+)(?:\/(g|c|go|sea|poker)\/([\w-]+))?\/?$/.exec(path);
+  const m = /^\/p\/([\w-]+)(?:\/(g|c|go|sea|gin|poker)\/([\w-]+))?\/?$/.exec(path);
   const token = m?.[1];
   const api = useMemo(() => (token ? new Api(token) : null), [token]);
 
@@ -41,6 +42,7 @@ function App() {
   const offline = Object.keys(OFFLINE).find((k) => path === k || path === k + "/");
   if (offline) return <OfflineRoute path={offline} />;
   if (api && token && m?.[2] === "c") return <ChessPage api={api} token={token} gameId={m[3]} />;
+  if (api && token && m?.[2] === "gin") return <GinPage api={api} token={token} gameId={m[3]} />;
   if (api && token && m?.[2] === "sea") return <SeaPage api={api} token={token} gameId={m[3]} />;
   if (api && token && m?.[2] === "poker") return <PokerPage api={api} token={token} roomId={m[3]} />;
   if (api && token && m?.[2] === "go") return <GoPage api={api} token={token} gameId={m[3]} />;

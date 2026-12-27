@@ -12,7 +12,7 @@ const RANK: Record<string, string> = { T: "10", J: "Jack", Q: "Queen", K: "King"
 const num = (n: number) => n.toLocaleString("en");
 const signed = (n: number) => (n > 0 ? `+${num(n)}` : n < 0 ? `\u2212${num(-n)}` : "0");
 
-function CardFace({ c }: { c: Card | null }) {
+export function CardFace({ c }: { c: Card | null }) {
   if (!c) return <span class="pcard back" aria-hidden="true" />;
   const [sym, name] = SUIT[c[1]];
   return (

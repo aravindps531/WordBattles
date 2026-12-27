@@ -59,7 +59,7 @@ export function JoinPage({ code }: { code: string }) {
       {!kind && !error && <p class="muted">Checking your link...</p>}
       {kind === "setup" && (
         <form class="card" onSubmit={submit}>
-          <p>Your own private place to play word games, chess, Go, Sea Battle and poker with the people you invite.</p>
+          <p>Your own private place to play word games, chess, Go, Sea Battle, gin rummy and poker with the people you invite.</p>
           <label class="field">Your name
             <input value={name} maxLength={30} autoComplete="given-name" onInput={(e) => setName((e.target as HTMLInputElement).value)} />
           </label>
