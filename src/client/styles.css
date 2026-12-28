@@ -595,7 +595,8 @@ select { font: inherit; min-height: 44px; padding: 0 10px; border: 1px solid var
 .wild-hand { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
 .wild-card { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 4px 12px 4px 8px; border: 0; border-radius: 10px; background: var(--wc); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
 .wild-card .wild-art { width: 28px; height: 28px; }
-.wild-card:disabled { opacity: 0.55; cursor: default; }
+.wild-card.resting { opacity: 0.7; }
+.card-info { border-top: 6px solid var(--wc); } .card-info p { margin: 0; line-height: 1.4; } .card-info .wild-aim-head b { font-size: 1.25rem; } .card-info .card-does { font-size: 1.08rem; font-weight: 600; }
 .wild-aim { border: 2px solid var(--wc); border-radius: 12px; padding: 10px; display: grid; gap: 8px; margin-bottom: 8px; background: var(--surface); }
 .wild-aim p { margin: 0; }
 .wild-aim-head { display: flex; align-items: center; gap: 8px; }

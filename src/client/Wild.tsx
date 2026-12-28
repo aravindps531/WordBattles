@@ -1,5 +1,5 @@
 /** Mega Wild: the card guide, the cards in hand, aiming them, and the full-screen reveal when a rival plays one. */
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "preact/hooks";
 import { BLANK, WILD_HAND_LIMIT, WILD_INFO, type WildCard } from "../shared/constants";
 import { cardArea, wordsThrough, type Board, type CardPlay, type Move, type WildView } from "../shared/engine";
 
@@ -55,6 +55,39 @@ export function WildGuide({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** The fuller explanation shown when a card in hand is tapped. */
+const HOW: Record<WildCard, string> = {
+  bomb: "You'll choose where: tap the middle square of the area on the board. You see how many tiles it hits before you set it off.",
+  quake: "You'll choose row or column, then tap a square in the line you want. You see how many tiles it clears before you confirm.",
+  thief: "You'll choose which of your tiles to give away. It's a good way to get rid of an awkward letter.",
+  alchemist: "You'll tap a letter on the board, then pick the new one. You're told if the change isn't allowed before you confirm.",
+  encore: "Nobody else plays in between your two turns. If you pass or swap instead of playing a word, the card is wasted.",
+};
+
+/** What one card does, with the button to use it. Reading it costs nothing. */
+function CardInfo({ card, blocked, onUse, onClose }: { card: WildCard; blocked: string | null; onUse: () => void; onClose: () => void }) {
+  useLayoutEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+  const { name, text } = WILD_INFO[card];
+  return (
+    <div class="modal-back" onClick={onClose}>
+      <div class={`modal card-info ${card}`} role="dialog" aria-modal="true" aria-label={`What ${name} does`} onClick={(e) => e.stopPropagation()}>
+        <p class="wild-aim-head"><span class={`wild-badge ${card}`}><CardArt card={card} /></span><b>{name}</b></p>
+        <p class="card-does">{text}</p>
+        <p>{HOW[card]}</p>
+        <p class="muted small">{blocked ?? "Use it before you play your word. One card per turn."}</p>
+        <div class={`actions ${blocked ? "" : "two"}`}>
+          <button class="btn" onClick={onClose}>{blocked ? "Close" : "Not now"}</button>
+          {!blocked && <button class="btn primary" onClick={onUse}>Use {name}</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ playing a card
 
 interface Aim { card: WildCard; r?: number; c?: number; axis: "row" | "col"; letter?: string; tile?: string; victim?: number }
@@ -74,6 +107,8 @@ export interface UseWildOpts {
 
 export function useWild(o: UseWildOpts) {
   const [aim, setAim] = useState<Aim | null>(null);
+  const [info, setInfo] = useState<WildCard | null>(null);
+  const closeInfo = useCallback(() => setInfo(null), []);
   useEffect(() => setAim(null), [o.version, o.myTurn]);
 
   const area = useMemo(() => {
@@ -119,16 +154,13 @@ export function useWild(o: UseWildOpts) {
         hint = bad ? `Not in the dictionary: ${invalid.join(", ")}` : `${cell.l} becomes ${aim.letter}${words.length ? `, making ${words.join(" and ")}` : ""}.`;
         ready = !bad; action = "Change it";
       }
-    } else if (aim.card === "thief") {
+    } else {
       const needVictim = o.bagCount === 0 && o.rivals.length > 1;
       hint = !aim.tile ? "Which of your tiles do you want to give away?"
         : needVictim && aim.victim === undefined ? "The bag is empty. Who do you want to swap with?"
         : `You give away ${aim.tile === BLANK ? "a blank" : aim.tile} and get a random tile from ${o.bagCount ? "the bag" : o.rivals.find((x) => x.seat === (aim.victim ?? o.rivals[0]?.seat))?.name ?? "an opponent"}.`;
       ready = !!aim.tile && (!needVictim || aim.victim !== undefined);
       action = "Swap it";
-    } else {
-      hint = "Play a word this turn and you'll get another turn straight after. If you pass or swap instead, the card is wasted.";
-      ready = true;
     }
     panel = (
       <div class={`wild-aim ${aim.card}`} role="group" aria-label={`Using ${WILD_INFO[aim.card].name}`}>
@@ -169,24 +201,31 @@ export function useWild(o: UseWildOpts) {
       </div>
     );
   } else {
-    const blocked = !o.myTurn ? "Use on your turn" : w.used ? "One card per turn" : null;
+    const blocked = !o.myTurn ? "You can use it when it's your turn." : w.used ? "You've already used a card this turn." : null;
     panel = (
       <div class="wild-hand" aria-label="Your cards">
         {w.hand.map((c, i) => (
-          <button key={i} class={`wild-card ${c}`} disabled={!!blocked} title={WILD_INFO[c].text}
-            onClick={() => { o.onStart(); setAim({ card: c, axis: "row" }); }}>
+          <button key={i} class={`wild-card ${c} ${blocked ? "resting" : ""}`} aria-haspopup="dialog" onClick={() => setInfo(c)}>
             <CardArt card={c} /><span>{WILD_INFO[c].name}</span>
           </button>
         ))}
         <span class="muted small">
           {w.encore ? "Encore is on: play a word, then go again."
-            : w.hand.length ? blocked ?? "Tap a card to use it before your word."
+            : w.hand.length ? (blocked ? "Tap a card to see what it does." : "Tap a card to see what it does, or to use it.")
             : "No cards yet. Cover a ? square to find one."}
         </span>
+        {info && w.hand.includes(info) && (
+          <CardInfo card={info} blocked={blocked} onClose={closeInfo} onUse={() => {
+            setInfo(null);
+            o.onStart();
+            if (info === "encore") o.onUse({ card: info }); // nothing to aim
+            else setAim({ card: info, axis: "row" });
+          }} />
+        )}
       </div>
     );
   }
-  return { aiming: !!aim, area, onCell, panel };
+  return { aiming: !!aim || !!info, area, onCell, panel };
 }
 
 /** "2 cards" in a player's score box. */
