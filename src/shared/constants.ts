@@ -124,11 +124,13 @@ export const WILD_DECK: WildCard[] = [
   "encore", "encore", "encore",
 ];
 export const WILD_HAND_LIMIT = 2;
+/** The most tiles one Thief can swap. */
+export const THIEF_LIMIT = 3;
 
 export const WILD_INFO: Record<WildCard, { name: string; text: string }> = {
   bomb: { name: "Bomb", text: "Wipe out a 3×3 area. The tiles go back in the bag." },
   quake: { name: "Earthquake", text: "Clear a whole row or column. The tiles go back in the bag." },
-  thief: { name: "Thief", text: "Swap one of your tiles for a random one from the bag. If the bag is empty, you swap with an opponent." },
+  thief: { name: "Thief", text: "Swap up to 3 of your tiles for random ones from the bag. If the bag is empty, you swap with an opponent." },
   alchemist: { name: "Alchemist", text: "Change one letter on the board. The words it's in must still be valid." },
   encore: { name: "Encore", text: "Play a word, then take another turn straight away." },
 };

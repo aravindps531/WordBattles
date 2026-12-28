@@ -114,6 +114,38 @@ describe("Mega Wild", () => {
     expect(JSON.stringify(m)).not.toMatch(/"Q"|"Z"/); // the letters stay private
   });
 
+  it("Thief swaps up to three tiles, and never hands your own back", () => {
+    for (let seed = 1; seed < 40; seed++) {
+      const g = game(["thief"]);
+      g.bag = ["Z", "X", "J"];
+      const m = applyCard(g, 0, { card: "thief", tiles: ["Q", "E", "E"] }, { ...opts, rng: rng(seed) });
+      expect([...g.racks[0]].sort().join("")).toBe("ACEJSTXZ");
+      expect([...g.bag].sort().join("")).toBe("EEQ");
+      expect(m.count).toBe(3);
+    }
+    const h = game(["thief"]);
+    h.bag = []; h.racks[1] = ["Z", BLANK, "J"];
+    applyCard(h, 0, { card: "thief", tiles: ["Q", "E"] }, opts);
+    expect(h.racks[0]).toHaveLength(8);
+    expect(h.racks[1]).toHaveLength(3);
+    expect(h.racks[1]).toEqual(expect.arrayContaining(["Q", "E"]));
+  });
+
+  it("Thief refuses bad swaps and changes nothing", () => {
+    const g = game(["thief"]);
+    g.bag = ["Z", "X"];
+    const before = JSON.stringify(g);
+    const bad = [[], ["Q", "E", "E", "E"], ["Q", "Q"], ["Q", "E", "E"], ["W"], "QE", [null], [{}]];
+    for (const tiles of bad) expect(() => applyCard(g, 0, { card: "thief", tiles: tiles as string[] }, opts)).toThrow();
+    expect(() => applyCard(g, 0, { card: "thief" }, opts)).toThrow(/which tiles/);
+    g.bag = []; g.racks[1] = ["Z"];
+    const empty = JSON.stringify(g);
+    expect(() => applyCard(g, 0, { card: "thief", tiles: ["Q", "E"] }, opts)).toThrow(/only 1 tile/);
+    expect(JSON.stringify(g)).toBe(empty);
+    g.bag = ["Z", "X"]; g.racks[1] = JSON.parse(before).racks[1];
+    expect(JSON.stringify(g)).toBe(before);
+  });
+
   it("Encore gives one extra turn, with no second card in it", () => {
     const g = game(["encore", "bomb"]);
     applyCard(g, 0, { card: "encore" }, opts);

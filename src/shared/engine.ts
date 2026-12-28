@@ -1,5 +1,5 @@
 import {
-  bagFor, BLANK, rulesFor, SCORELESS_TURN_LIMIT, TILE_POINTS, WILD_DECK, WILD_HAND_LIMIT, WILD_INFO,
+  bagFor, BLANK, rulesFor, SCORELESS_TURN_LIMIT, TILE_POINTS, WILD_DECK, WILD_HAND_LIMIT, WILD_INFO, THIEF_LIMIT,
   type Rules, type Variant, type WildCard,
 } from "./constants";
 
@@ -22,7 +22,7 @@ export interface Move {
   words?: WordScore[];
   tiles?: PlacedTile[];
   bingo?: boolean;
-  count?: number; // tiles exchanged, or tiles wiped out by a card
+  count?: number; // tiles exchanged, or tiles wiped out or swapped by a card
   found?: number; // mystery cards picked up by this play
   lost?: number;  // mystery cards thrown away because the hand was full
   // kind = "card"
@@ -46,7 +46,8 @@ export interface CardPlay {
   r?: number; c?: number;        // Bomb centre, Earthquake square, Alchemist tile
   axis?: "row" | "col";          // Earthquake
   letter?: string;               // Alchemist: new letter
-  tile?: string;                 // Thief: the tile to give away
+  tiles?: string[];              // Thief: the tiles to give away
+  tile?: string;                 // Thief: the same, as older pages send it
   victim?: number;               // Thief with an empty bag: whom to swap with
 }
 
@@ -499,22 +500,29 @@ export function applyCard(g: GameState, seat: number, p: CardPlay, opts: PlayOpt
       break;
     }
     case "thief": {
-      const tile = p.tile === BLANK ? BLANK : String(p.tile ?? "").toUpperCase();
-      const kept = takeFromRack(g.racks[seat], [tile]);
-      if (g.bag.length) {
-        const [got] = g.bag.splice(opts.rng(g.bag.length), 1);
-        g.bag.push(tile);
-        shuffle(g.bag, opts.rng);
-        g.racks[seat] = [...kept, got];
-      } else {
+      // `tile` is what pages opened before the three-tile Thief still send.
+      const asked: unknown = p.tiles ?? (p.tile === undefined ? [] : [p.tile]);
+      if (!Array.isArray(asked) || !asked.length) throw new MoveError("Choose which tiles to give away.");
+      if (asked.length > THIEF_LIMIT) throw new MoveError(`You can swap up to ${THIEF_LIMIT} tiles.`);
+      const given = asked.map((t) => (t === BLANK ? BLANK : String(t).toUpperCase()));
+      const kept = takeFromRack(g.racks[seat], given);
+      let from = g.bag;
+      if (!g.bag.length) {
         const rivals = activeSeats(g).filter((s) => s !== seat && g.racks[s].length);
         const victim = rivals.length === 1 ? rivals[0] : p.victim;
         if (victim === undefined || !rivals.includes(victim)) throw new MoveError("Choose who to swap with.");
-        const [got] = g.racks[victim].splice(opts.rng(g.racks[victim].length), 1);
-        g.racks[victim].push(tile);
-        g.racks[seat] = [...kept, got];
+        from = g.racks[victim];
         move.victim = victim;
       }
+      if (given.length > from.length) {
+        throw new MoveError(`There ${from.length === 1 ? "is only 1 tile" : `are only ${from.length} tiles`} to swap with.`);
+      }
+      // Everything is drawn before anything is handed over, so you can't get your own tiles back.
+      const got = given.map(() => from.splice(opts.rng(from.length), 1)[0]);
+      from.push(...given);
+      if (from === g.bag) shuffle(g.bag, opts.rng);
+      g.racks[seat] = [...kept, ...got];
+      move.count = given.length;
       break;
     }
     case "encore": w.encore = true; break;
@@ -533,7 +541,7 @@ export function describeCard(m: Move, nameOf: (seat: number) => string): string 
     case "bomb":
     case "quake": return `${used} and wiped out ${m.count} tile${m.count === 1 ? "" : "s"}`;
     case "alchemist": return `${used} and turned ${m.from} into ${m.to}`;
-    case "thief": return `${used} and swapped a tile with ${m.victim === undefined ? "the bag" : nameOf(m.victim)}`;
+    case "thief": return `${used} and swapped ${(m.count ?? 1) === 1 ? "a tile" : `${m.count} tiles`} with ${m.victim === undefined ? "the bag" : nameOf(m.victim)}`;
     default: return `${used} for an extra turn`;
   }
 }

@@ -1,6 +1,6 @@
 /** Mega Wild: the card guide, the cards in hand, aiming them, and the full-screen reveal when a rival plays one. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "preact/hooks";
-import { BLANK, WILD_HAND_LIMIT, WILD_INFO, type WildCard } from "../shared/constants";
+import { BLANK, THIEF_LIMIT, WILD_HAND_LIMIT, WILD_INFO, type WildCard } from "../shared/constants";
 import { cardArea, wordsThrough, type Board, type CardPlay, type Move, type WildView } from "../shared/engine";
 
 const CARDS: WildCard[] = ["bomb", "quake", "thief", "alchemist", "encore"];
@@ -59,7 +59,7 @@ export function WildGuide({ onClose }: { onClose: () => void }) {
 const HOW: Record<WildCard, string> = {
   bomb: "You'll choose where: tap the middle square of the area on the board. You see how many tiles it hits before you set it off.",
   quake: "You'll choose row or column, then tap a square in the line you want. You see how many tiles it clears before you confirm.",
-  thief: "You'll choose which of your tiles to give away. It's a good way to get rid of an awkward letter.",
+  thief: "You'll choose 1, 2 or 3 of your tiles to give away, and get the same number back. It's a good way to get rid of awkward letters.",
   alchemist: "You'll tap a letter on the board, then pick the new one. You're told if the change isn't allowed before you confirm.",
   encore: "Nobody else plays in between your two turns. If you pass or swap instead of playing a word, the card is wasted.",
 };
@@ -90,14 +90,14 @@ function CardInfo({ card, blocked, onUse, onClose }: { card: WildCard; blocked: 
 
 // ------------------------------------------------------------------ playing a card
 
-interface Aim { card: WildCard; r?: number; c?: number; axis: "row" | "col"; letter?: string; tile?: string; victim?: number }
+interface Aim { card: WildCard; r?: number; c?: number; axis: "row" | "col"; letter?: string; give?: number[]; victim?: number } // give: places in the rack
 
 export interface UseWildOpts {
   wild: WildView | undefined;
   board: Board;
   rack: string[];
   bagCount: number;
-  rivals: { seat: number; name: string }[]; // still in the game and holding tiles
+  rivals: { seat: number; name: string; tiles: number }[]; // still in the game and holding tiles
   myTurn: boolean;
   version: number;
   isWord: ((w: string) => boolean) | null;
@@ -135,6 +135,8 @@ export function useWild(o: UseWildOpts) {
     let hint = "";
     let ready = false;
     let bad = false;
+    let full = false; // Thief: no more tiles can be chosen
+    const give = aim.give ?? [];
     let action = `Use ${WILD_INFO[aim.card].name}`;
     if (aim.card === "bomb") {
       hint = aim.r === undefined ? "Tap the middle of the area to blow up." : hits ? `This wipes out ${hits} tile${hits === 1 ? "" : "s"}.` : "No tiles there. Tap somewhere else.";
@@ -156,11 +158,16 @@ export function useWild(o: UseWildOpts) {
       }
     } else {
       const needVictim = o.bagCount === 0 && o.rivals.length > 1;
-      hint = !aim.tile ? "Which of your tiles do you want to give away?"
+      const who = o.rivals.find((x) => x.seat === (aim.victim ?? (needVictim ? -1 : o.rivals[0]?.seat)));
+      const there = o.bagCount || (who ? who.tiles : Math.max(0, ...o.rivals.map((x) => x.tiles)));
+      const n = give.length, most = Math.min(THIEF_LIMIT, there);
+      hint = !n ? (most === 1 ? "Which of your tiles do you want to give away?" : `Which of your tiles do you want to give away? Choose up to ${most}.`)
         : needVictim && aim.victim === undefined ? "The bag is empty. Who do you want to swap with?"
-        : `You give away ${aim.tile === BLANK ? "a blank" : aim.tile} and get a random tile from ${o.bagCount ? "the bag" : o.rivals.find((x) => x.seat === (aim.victim ?? o.rivals[0]?.seat))?.name ?? "an opponent"}.`;
-      ready = !!aim.tile && (!needVictim || aim.victim !== undefined);
-      action = "Swap it";
+        : `You give away ${give.map((i) => (o.rack[i] === BLANK ? "a blank" : o.rack[i])).join(", ")} and get ${n === 1 ? "a random tile" : `${n} random tiles`} from ${o.bagCount ? "the bag" : who?.name ?? "an opponent"}.${n < most ? " You can choose more." : ""}`;
+      ready = n > 0 && n <= most && (!needVictim || !!who);
+      if (n > most && who) { bad = true; hint = `${who.name} only has ${there} tile${there === 1 ? "" : "s"}. Choose fewer, or swap with someone else.`; }
+      action = n > 1 ? `Swap ${n} tiles` : "Swap it";
+      full = n >= most;
     }
     panel = (
       <div class={`wild-aim ${aim.card}`} role="group" aria-label={`Using ${WILD_INFO[aim.card].name}`}>
@@ -182,12 +189,13 @@ export function useWild(o: UseWildOpts) {
         )}
         {aim.card === "thief" && (
           <div class="pick">
-            {[...new Set(o.rack)].map((t) => (
-              <button key={t} class={`btn letter ${aim.tile === t ? "on" : ""}`} onClick={() => setAim({ ...aim, tile: t })}>{t === BLANK ? "Blank" : t}</button>
+            {o.rack.map((t, i) => (
+              <button key={i} class={`btn letter ${give.includes(i) ? "on" : ""}`} aria-pressed={give.includes(i)} disabled={full && !give.includes(i)}
+                onClick={() => setAim({ ...aim, give: give.includes(i) ? give.filter((x) => x !== i) : [...give, i] })}>{t === BLANK ? "Blank" : t}</button>
             ))}
           </div>
         )}
-        {aim.card === "thief" && aim.tile && o.bagCount === 0 && o.rivals.length > 1 && (
+        {aim.card === "thief" && give.length > 0 && o.bagCount === 0 && o.rivals.length > 1 && (
           <div class="pick">
             {o.rivals.map((x) => (
               <button key={x.seat} class={`btn ${aim.victim === x.seat ? "on" : ""}`} onClick={() => setAim({ ...aim, victim: x.seat })}>{x.name}</button>
@@ -196,7 +204,10 @@ export function useWild(o: UseWildOpts) {
         )}
         <div class="actions two">
           <button class="btn" onClick={() => setAim(null)}>Cancel</button>
-          <button class="btn primary" disabled={!ready} onClick={() => o.onUse(aim)}>{action}</button>
+          <button class="btn primary" disabled={!ready} onClick={() => {
+            const { give: _, ...play } = aim;
+            o.onUse(aim.card === "thief" ? { card: "thief", tiles: give.map((i) => o.rack[i]), victim: aim.victim } : play);
+          }}>{action}</button>
         </div>
       </div>
     );
@@ -253,6 +264,13 @@ export function gained(before: string[], after: string[]): string[] {
   return after.filter((x) => { const i = left.indexOf(x); if (i < 0) return true; left.splice(i, 1); return false; });
 }
 
+/** What a Thief brought back, in words: " You got A, a blank and T." */
+export function thiefGot(play: CardPlay, before: string[], after: string[]): string {
+  if (play.card !== "thief") return "";
+  const got = gained(gained(play.tiles ?? [], before), after).map((t) => (t === BLANK ? "a blank" : t));
+  return ` You got ${got.length > 1 ? `${got.slice(0, -1).join(", ")} and ${got[got.length - 1]}` : got[0]}.`;
+}
+
 // ------------------------------------------------------------------ the reveal
 
 /**
@@ -291,9 +309,9 @@ export function Reveal({ move, seat, nameOf, onClose }: { move: Move; seat: numb
     : card === "quake" ? `${who} started an Earthquake. A whole line was shaken off the board: ${n} tile${n === 1 ? "" : "s"} went back in the bag.`
     : card === "alchemist" ? `${who} used the Alchemist to turn ${move.from} into ${move.to} on the board.`
     : card === "encore" ? `${who} played an Encore: they play a word, then go again before anyone else.`
-    : robbed ? `${who} took one of your tiles at random and left you one of theirs. Check your rack.`
-    : move.victim !== undefined ? `The bag is empty, so ${who} swapped a tile with ${nameOf(move.victim)}.`
-    : `${who} sneaked a tile back into the bag and pulled out another.`;
+    : robbed ? `${who} took ${n > 1 ? `${n} of your tiles at random and left you ${n}` : "one of your tiles at random and left you one"} of theirs. Check your rack.`
+    : move.victim !== undefined ? `The bag is empty, so ${who} swapped ${n > 1 ? `${n} tiles` : "a tile"} with ${nameOf(move.victim)}.`
+    : `${who} sneaked ${n > 1 ? `${n} tiles` : "a tile"} back into the bag and pulled out ${n > 1 ? `${n} others` : "another"}.`;
   const note = card === "bomb" || card === "quake" ? "Scores don't change. Broken words can stay; the outlined squares are free again, bonuses included." : null;
   return (
     <div class={`reveal ${card}`} role="alertdialog" aria-label={`${WILD_INFO[card].name} played by ${who}`} onClick={onClose}>

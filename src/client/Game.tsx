@@ -5,7 +5,7 @@ import { describeCard, describeFound, evaluatePlacement, MoveError, type CardPla
 import { Api, ApiError, type LiveTry } from "./api";
 import { ChatPanel, useChat } from "./Chat";
 import { HowToButton, HowToPanel, useHowTo, WordsHowTo } from "./HowTo";
-import { CardCount, gained, recentHits, Reveal, useReveal, useWild, useWildGuide, WildGuide } from "./Wild";
+import { CardCount, gained, recentHits, Reveal, thiefGot, useReveal, useWild, useWildGuide, WildGuide } from "./Wild";
 import { loadDictionary } from "./words";
 
 interface RackItem { id: number; t: string }               // t is a letter or "?" for a blank
@@ -201,8 +201,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
     try {
       const v = await api.move(view.id, view.version, "card", { play });
       applyView(v);
-      const got = play.card === "thief" ? gained(view.myRack, v.myRack)[0] ?? play.tile : null;
-      setMessage({ kind: "info", text: `${WILD_INFO[play.card].name} used.${got ? ` You got ${got === BLANK ? "a blank" : got}.` : ""} Now play your word.` });
+      setMessage({ kind: "info", text: `${WILD_INFO[play.card].name} used.${thiefGot(play, view.myRack, v.myRack)} Now play your word.` });
     } catch (e) {
       const err = e as ApiError;
       setMessage({ kind: "error", text: err.message });
@@ -213,7 +212,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
   };
   const wild = useWild({
     wild: mySeat === null ? undefined : view?.wild, board: view?.board ?? [], rack: view?.myRack ?? [], bagCount: view?.bagCount ?? 0,
-    rivals: (view?.seats ?? []).map((s, i) => ({ seat: i, name: s.name, ok: i !== mySeat && !s.resigned && s.tiles > 0 })).filter((s) => s.ok),
+    rivals: (view?.seats ?? []).map((s, i) => ({ seat: i, name: s.name, tiles: s.tiles, ok: i !== mySeat && !s.resigned && s.tiles > 0 })).filter((s) => s.ok),
     myTurn: myTurn && !busy, version: view?.version ?? 0, isWord: dict ? (w) => dict.has(w) : null,
     onStart: () => { setPending([]); setSelected(null); setCursor(null); setSwapMode(false); setMessage(null); },
     onUse: useCard,

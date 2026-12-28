@@ -4,7 +4,7 @@ import type { Dictionary } from "../../shared/dictionary";
 import { describeFound, evaluatePlacement, MoveError, nextSeat, viewFor, type PlacedTile } from "../../shared/engine";
 import { BagCount, moveText, PreviewLine, Tile, TilesLeft } from "../Game";
 import { HowToButton, HowToPanel, useHowTo, WordsHowTo } from "../HowTo";
-import { CardCount, gained, recentHits, Reveal, useReveal, useWild, useWildGuide, WildGuide } from "../Wild";
+import { CardCount, gained, recentHits, Reveal, thiefGot, useReveal, useWild, useWildGuide, WildGuide } from "../Wild";
 import { loadDictionary } from "../words";
 import { when } from "./localStore";
 import {
@@ -225,7 +225,7 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
 
   const wild = useWild({
     wild: showRack ? view.wild : undefined, board: s.board, rack: s.racks[seat], bagCount: s.bag.length,
-    rivals: s.names.map((name, i) => ({ seat: i, name })).filter((x) => x.seat !== seat && !s.resigned[x.seat] && s.racks[x.seat].length > 0),
+    rivals: s.names.map((name, i) => ({ seat: i, name, tiles: s.racks[i].length })).filter((x) => x.seat !== seat && !s.resigned[x.seat] && s.racks[x.seat].length > 0),
     myTurn: active, version, isWord: dict ? (w) => dict.has(w) : null,
     onStart: () => { recall(); setSwapMode(false); setMessage(null); },
     onUse: (play) => {
@@ -233,10 +233,9 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
       const before = [...s.racks[seat]];
       try {
         useCard(game, play, (w) => !!dict?.has(w));
-        const got = play.card === "thief" ? gained(before, game.state.racks[seat])[0] ?? play.tile : null;
         wordsStore.save(game); // same player's turn, so their tiles stay in view
         setVersion((v) => v + 1);
-        setMessage({ kind: "info", text: `${WILD_INFO[play.card].name} used.${got ? ` You got ${got === BLANK ? "a blank" : got}.` : ""} Now play your word.` });
+        setMessage({ kind: "info", text: `${WILD_INFO[play.card].name} used.${thiefGot(play, before, game.state.racks[seat])} Now play your word.` });
       } catch (e) { setMessage({ kind: "error", text: (e as Error).message }); }
     },
   });
