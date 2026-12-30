@@ -73,16 +73,39 @@ describe("Mega Wild", () => {
     expect(g.wild!.hands[0]).toEqual(["bomb"]);
   });
 
-  it("Earthquake clears a full row or column; an emptied board restarts from the centre", () => {
+  it("Earthquake clears the row and the column through a square, counting the crossing once", () => {
+    const g = game(["quake"]);
+    put(g, 10, 9, "CAT"); put(g, 9, 10, "C"); put(g, 11, 10, "TS"); g.board[10][9]!.b = true;
+    const before = total(g);
+    const m = applyCard(g, 0, { card: "quake", r: 10, c: 10 }, opts);
+    expect(m.count).toBe(5);
+    expect(m.hit!.map((h) => h.l).sort().join("")).toBe("ACCTT");
+    expect(g.board.flat().filter(Boolean)).toEqual([{ l: "S" }]); // beside the column, so it stays
+    expect(total(g)).toBe(before);
+    expect(g.bag).toContain(BLANK);
+
+    const e = game(["quake"]); // an empty square works, from the edge too
+    put(e, 10, 9, "CAT"); put(e, 0, 0, "S"); put(e, 5, 5, "A");
+    expect(applyCard(e, 0, { card: "quake", r: 0, c: 10 }, opts).count).toBe(2);
+    expect(e.board[5][5]).toEqual({ l: "A" });
+  });
+
+  it("Earthquake is refused where there is nothing to clear, and from pages showing the old rule", () => {
     const g = game(["quake"]);
     put(g, 10, 9, "CAT");
-    applyCard(g, 0, { card: "quake", r: 10, c: 0, axis: "row" }, opts);
+    const before = JSON.stringify(g);
+    expect(() => applyCard(g, 0, { card: "quake", r: 2, c: 2 }, opts)).toThrow(/no tiles/);
+    expect(() => applyCard(g, 0, { card: "quake", r: 10, c: 10, axis: "row" }, opts)).toThrow(/open it again/);
+    expect(JSON.stringify(g)).toBe(before);
+  });
+
+  it("a board emptied by a card restarts from the centre", () => {
+    const g = game(["quake"]);
+    put(g, 10, 9, "CAT");
+    applyCard(g, 0, { card: "quake", r: 10, c: 0 }, opts);
     expect(g.board.flat().some(Boolean)).toBe(false);
     expect(() => applyPlay(g, 0, CAT.map((t) => ({ ...t, r: 3 })), opts)).toThrow(/centre/);
     applyPlay(g, 0, CAT, opts);
-    const h = game(["quake"]);
-    put(h, 10, 9, "CAT");
-    expect(applyCard(h, 0, { card: "quake", r: 0, c: 10, axis: "col" }, opts).count).toBe(1);
   });
 
   it("Alchemist changes a letter only if every word stays valid", () => {

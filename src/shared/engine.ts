@@ -44,7 +44,7 @@ export interface WildState {
 export interface CardPlay {
   card: WildCard;
   r?: number; c?: number;        // Bomb centre, Earthquake square, Alchemist tile
-  axis?: "row" | "col";          // Earthquake
+  axis?: "row" | "col";          // Earthquake, only from pages opened before it cleared both
   letter?: string;               // Alchemist: new letter
   tiles?: string[];              // Thief: the tiles to give away
   tile?: string;                 // Thief: the same, as older pages send it
@@ -431,14 +431,15 @@ export function wordsThrough(board: Board, r: number, c: number): string[] {
 }
 
 /** The squares a Bomb or Earthquake would hit. */
-export function cardArea(size: number, card: WildCard, r: number, c: number, axis: "row" | "col" = "row"): { r: number; c: number }[] {
+export function cardArea(size: number, card: WildCard, r: number, c: number): { r: number; c: number }[] {
   const out: { r: number; c: number }[] = [];
   if (card === "bomb") {
     for (let a = r - 1; a <= r + 1; a++) for (let b = c - 1; b <= c + 1; b++) {
       if (a >= 0 && b >= 0 && a < size && b < size) out.push({ r: a, c: b });
     }
   } else if (card === "quake") {
-    for (let i = 0; i < size; i++) out.push(axis === "row" ? { r, c: i } : { r: i, c });
+    for (let i = 0; i < size; i++) out.push({ r, c: i });
+    for (let i = 0; i < size; i++) if (i !== r) out.push({ r: i, c });
   }
   return out;
 }
@@ -467,8 +468,10 @@ export function applyCard(g: GameState, seat: number, p: CardPlay, opts: PlayOpt
   switch (p.card) {
     case "bomb":
     case "quake": {
+      // An older page would have shown the player only one line lighting up.
+      if (p.card === "quake" && p.axis) throw new MoveError("Earthquake now clears the row and the column. Close the app and open it again to use it.");
       const { r, c } = square();
-      const hit: NonNullable<Move["hit"]> = cardArea(size, p.card, r, c, p.axis === "col" ? "col" : "row").filter((s) => g.board[s.r][s.c]);
+      const hit: NonNullable<Move["hit"]> = cardArea(size, p.card, r, c).filter((s) => g.board[s.r][s.c]);
       if (!hit.length) throw new MoveError("There are no tiles there to clear.");
       for (const s of hit) {
         const cell = g.board[s.r][s.c]!;

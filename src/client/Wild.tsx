@@ -58,7 +58,7 @@ export function WildGuide({ onClose }: { onClose: () => void }) {
 /** The fuller explanation shown when a card in hand is tapped. */
 const HOW: Record<WildCard, string> = {
   bomb: "You'll choose where: tap the middle square of the area on the board. You see how many tiles it hits before you set it off.",
-  quake: "You'll choose row or column, then tap a square in the line you want. You see how many tiles it clears before you confirm.",
+  quake: "You'll tap a square, and the row and column that cross there light up. It can be an empty square. You see how many tiles go before you confirm.",
   thief: "You'll choose 1, 2 or 3 of your tiles to give away, and get the same number back. It's a good way to get rid of awkward letters.",
   alchemist: "You'll tap a letter on the board, then pick the new one. You're told if the change isn't allowed before you confirm.",
   encore: "Nobody else plays in between your two turns. If you pass or swap instead of playing a word, the card is wasted.",
@@ -90,7 +90,7 @@ function CardInfo({ card, blocked, onUse, onClose }: { card: WildCard; blocked: 
 
 // ------------------------------------------------------------------ playing a card
 
-interface Aim { card: WildCard; r?: number; c?: number; axis: "row" | "col"; letter?: string; give?: number[]; victim?: number } // give: places in the rack
+interface Aim { card: WildCard; r?: number; c?: number; letter?: string; give?: number[]; victim?: number } // give: places in the rack
 
 export interface UseWildOpts {
   wild: WildView | undefined;
@@ -113,7 +113,7 @@ export function useWild(o: UseWildOpts) {
 
   const area = useMemo(() => {
     if (!aim || aim.r === undefined || aim.c === undefined) return new Set<string>();
-    const cells = aim.card === "alchemist" ? [{ r: aim.r, c: aim.c }] : cardArea(o.board.length, aim.card, aim.r, aim.c, aim.axis);
+    const cells = aim.card === "alchemist" ? [{ r: aim.r, c: aim.c }] : cardArea(o.board.length, aim.card, aim.r, aim.c);
     return new Set(cells.map((s) => `${s.r},${s.c}`));
   }, [aim, o.board]);
 
@@ -121,7 +121,6 @@ export function useWild(o: UseWildOpts) {
   const onCell = (r: number, c: number): boolean => {
     if (!aim) return false;
     if (aim.card === "alchemist") { if (o.board[r][c]) setAim({ ...aim, r, c, letter: undefined }); }
-    else if (aim.card === "quake" && aim.r === r && aim.c === c) setAim({ ...aim, axis: aim.axis === "row" ? "col" : "row" });
     else if (aim.card === "bomb" || aim.card === "quake") setAim({ ...aim, r, c });
     return true;
   };
@@ -142,8 +141,9 @@ export function useWild(o: UseWildOpts) {
       hint = aim.r === undefined ? "Tap the middle of the area to blow up." : hits ? `This wipes out ${hits} tile${hits === 1 ? "" : "s"}.` : "No tiles there. Tap somewhere else.";
       ready = hits > 0; action = "Blow it up";
     } else if (aim.card === "quake") {
-      hint = aim.r === undefined ? `Choose row or column, then tap any square in the ${aim.axis === "row" ? "row" : "column"} you want to clear.` : `${hits ? `This clears ${hits} tile${hits === 1 ? "" : "s"}.` : "No tiles there. Tap another square, or switch between row and column."}`;
-      ready = hits > 0; action = `Clear this ${aim.axis === "row" ? "row" : "column"}`;
+      hint = aim.r === undefined ? "Tap any square. Its whole row and column will be cleared."
+        : hits ? `This clears ${hits} tile${hits === 1 ? "" : "s"}. Tap another square to move it.` : "No tiles in that row or column. Tap another square.";
+      ready = hits > 0; action = "Start the earthquake";
     } else if (aim.card === "alchemist") {
       const cell = aim.r !== undefined ? o.board[aim.r][aim.c!] : null;
       if (!cell) hint = "Tap the letter on the board you want to change.";
@@ -173,13 +173,6 @@ export function useWild(o: UseWildOpts) {
       <div class={`wild-aim ${aim.card}`} role="group" aria-label={`Using ${WILD_INFO[aim.card].name}`}>
         <p class="wild-aim-head"><span class={`wild-badge ${aim.card}`}><CardArt card={aim.card} /></span><b>{WILD_INFO[aim.card].name}</b></p>
         <p class={`hint ${bad ? "bad" : ""}`} aria-live="polite">{hint}</p>
-        {aim.card === "quake" && (
-          <div class="pick axis-pick" role="group" aria-label="Row or column">
-            {([["row", "\u2194 Row"], ["col", "\u2195 Column"]] as const).map(([axis, label]) => (
-              <button key={axis} class={`btn ${aim.axis === axis ? "on" : ""}`} aria-pressed={aim.axis === axis} onClick={() => setAim({ ...aim, axis })}>{label}</button>
-            ))}
-          </div>
-        )}
         {aim.card === "alchemist" && aim.r !== undefined && (
           <div class="letter-grid small">
             {LETTERS.map((l) => (
@@ -230,7 +223,7 @@ export function useWild(o: UseWildOpts) {
             setInfo(null);
             o.onStart();
             if (info === "encore") o.onUse({ card: info }); // nothing to aim
-            else setAim({ card: info, axis: "row" });
+            else setAim({ card: info });
           }} />
         )}
       </div>
@@ -306,7 +299,7 @@ export function Reveal({ move, seat, nameOf, onClose }: { move: Move; seat: numb
   });
   const what =
     card === "bomb" ? `${who} set off a Bomb. ${n} tile${n === 1 ? " was" : "s were"} wiped off the board and went back in the bag.`
-    : card === "quake" ? `${who} started an Earthquake. A whole line was shaken off the board: ${n} tile${n === 1 ? "" : "s"} went back in the bag.`
+    : card === "quake" ? `${who} started an Earthquake. A whole row and column were shaken off the board: ${n} tile${n === 1 ? "" : "s"} went back in the bag.`
     : card === "alchemist" ? `${who} used the Alchemist to turn ${move.from} into ${move.to} on the board.`
     : card === "encore" ? `${who} played an Encore: they play a word, then go again before anyone else.`
     : robbed ? `${who} took ${n > 1 ? `${n} of your tiles at random and left you ${n}` : "one of your tiles at random and left you one"} of theirs. Check your rack.`
