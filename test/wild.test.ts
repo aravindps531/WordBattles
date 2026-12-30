@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BLANK, WILD_DECK, type WildCard } from "../src/shared/constants";
-import { applyCard, applyPass, applyPlay, createGame, viewFor, type GameState } from "../src/shared/engine";
+import { applyCard, applyExchange, applyPass, applyPlay, createGame, rackValue, viewFor, type GameState } from "../src/shared/engine";
 import { newWordsGame, undo, useCard } from "../src/client/offline/localWords";
 
 function rng(seed = 5) {
@@ -108,13 +108,56 @@ describe("Mega Wild", () => {
     applyPlay(g, 0, CAT, opts);
   });
 
-  it("Alchemist changes a letter only if every word stays valid", () => {
+  it("Alchemist turns one of your tiles into a letter worth 0, which plays like that letter", () => {
     const g = game(["alchemist"]);
-    put(g, 10, 9, "CAT");
-    expect(() => applyCard(g, 0, { card: "alchemist", r: 10, c: 10, letter: "Z" }, opts)).toThrow(/CZT/);
-    expect(g.board[10][10]).toEqual({ l: "A" });
-    applyCard(g, 0, { card: "alchemist", r: 10, c: 10, letter: "u" }, opts);
-    expect(g.board[10][10]).toEqual({ l: "U" });
+    const m = applyCard(g, 0, { card: "alchemist", tile: "Q", letter: "t" }, opts);
+    expect(g.racks[0]).toEqual(["C", "A", "T", "S", "E", "E", "E", "QT"]);
+    expect(rackValue(["QT", "A"])).toBe(1);
+    expect(JSON.stringify(m)).not.toMatch(/Q|"T"/); // rivals aren't told
+    expect(JSON.stringify(viewFor(g, g.seats[1], "x", 1))).not.toContain("QT");
+    const tiles = [CAT[0], CAT[1], { ...CAT[2], b: true, t: "QT" }];
+    for (const bad of [{ ...CAT[2], l: "S", t: "QT" }, { ...CAT[2], t: "ZT" }, { ...CAT[2], b: true }]) {
+      expect(() => applyPlay(g, 0, [CAT[0], CAT[1], bad], opts)).toThrow(/don't have/);
+    }
+    const plain = game();
+    const full = applyPlay(plain, 0, CAT, opts).score;
+    const play = applyPlay(g, 0, tiles.map((t) => ({ ...t, b: false })), opts); // can't be passed off as a real T
+    expect(play.score).toBeLessThan(full);
+    expect(g.racks[0]).toContain("T"); // the real T is still there
+    expect(JSON.stringify(play)).not.toContain("Q");
+    expect(viewFor(g, g.seats[1], "x", 1).board[10][11]).toEqual({ l: "T", b: true });
+  });
+
+  it("a changed tile turns back when it leaves for the bag or another player", () => {
+    const make = (hand: WildCard[]) => { const g = game(hand); g.racks[0] = ["C", "A", "S", "E", "E", "E", "E", "QT"]; g.bag = Array(9).fill("I"); return g; };
+    const swap = make([]);
+    applyExchange(swap, 0, ["QT"], rng());
+    expect([...swap.bag].sort().join("")).toBe("IIIIIIIIQ");
+
+    const thief = make(["thief"]);
+    applyCard(thief, 0, { card: "thief", tiles: ["QT"] }, opts);
+    expect(thief.bag).toContain("Q");
+    const rob = make(["thief"]);
+    rob.bag = []; rob.racks[1] = ["ZE"];
+    applyCard(rob, 0, { card: "thief", tiles: ["QT"] }, opts);
+    expect(rob.racks[1]).toEqual(["Q"]);
+    expect(rob.racks[0]).toContain("Z");
+
+    const bomb = make(["bomb"]);
+    applyPlay(bomb, 0, [CAT[0], CAT[1], { ...CAT[2], b: true, t: "QT" }], opts);
+    bomb.turn = 0; bomb.bag = [];
+    applyCard(bomb, 0, { card: "bomb", r: 10, c: 10 }, opts);
+    expect([...bomb.bag].sort().join("")).toBe("ACQ");
+  });
+
+  it("Alchemist refuses bad changes and changes nothing", () => {
+    const g = game(["alchemist"]);
+    g.racks[0][7] = BLANK;
+    const before = JSON.stringify(g);
+    const bad = [{}, { tile: "Z", letter: "A" }, { tile: "C" }, { tile: "C", letter: "C" }, { tile: "C", letter: "AB" }, { tile: "C", letter: "?" }, { tile: BLANK, letter: "A" }];
+    for (const p of bad) expect(() => applyCard(g, 0, { card: "alchemist", ...p }, opts)).toThrow();
+    expect(() => applyCard(g, 0, { card: "alchemist", r: 10, c: 10, letter: "B" }, opts)).toThrow(/open it again/);
+    expect(JSON.stringify(g)).toBe(before);
   });
 
   it("Thief swaps with the bag first, and with an opponent only when the bag is empty", () => {

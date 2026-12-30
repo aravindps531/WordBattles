@@ -1,14 +1,18 @@
 import {
-  bagFor, BLANK, rulesFor, SCORELESS_TURN_LIMIT, TILE_POINTS, WILD_DECK, WILD_HAND_LIMIT, WILD_INFO, THIEF_LIMIT,
+  bagFor, BLANK, rulesFor, SCORELESS_TURN_LIMIT, TILE_POINTS, WILD_DECK, WILD_HAND_LIMIT, WILD_INFO, THIEF_LIMIT, changeTile, isChanged, originalTile, tileLetter,
   type Rules, type Variant, type WildCard,
 } from "./constants";
 
 /** A tile on the board. `b` marks a blank standing in for letter `l`. */
-export interface Cell { l: string; b?: true }
+/** b: worth 0. o: what an Alchemist's tile was before (never sent to players). */
+export interface Cell { l: string; b?: true; o?: string }
 export type Board = (Cell | null)[][];
 
 /** A tile the current player is placing this turn. */
-export interface PlacedTile { r: number; c: number; l: string; b?: boolean }
+export interface PlacedTile {
+  r: number; c: number; l: string; b?: boolean;
+  t?: string; // only for a tile changed by the Alchemist: the rack tile being played
+}
 
 export interface WordScore { w: string; s: number }
 
@@ -28,7 +32,7 @@ export interface Move {
   // kind = "card"
   card?: WildCard;
   hit?: { r: number; c: number; l?: string }[]; // squares the card cleared (with the letter) or changed
-  from?: string; to?: string;       // Alchemist: the letters
+  from?: string; to?: string;       // Alchemist, when it used to change a letter on the board
   victim?: number;                  // Thief with an empty bag: the seat swapped with
 }
 
@@ -43,11 +47,11 @@ export interface WildState {
 /** How a card is played. */
 export interface CardPlay {
   card: WildCard;
-  r?: number; c?: number;        // Bomb centre, Earthquake square, Alchemist tile
+  r?: number; c?: number;        // Bomb centre, Earthquake square
   axis?: "row" | "col";          // Earthquake, only from pages opened before it cleared both
   letter?: string;               // Alchemist: new letter
   tiles?: string[];              // Thief: the tiles to give away
-  tile?: string;                 // Thief: the same, as older pages send it
+  tile?: string;                 // Alchemist: the rack tile to change. Thief: `tiles`, as older pages send it
   victim?: number;               // Thief with an empty bag: whom to swap with
 }
 
@@ -106,7 +110,7 @@ export function shuffle<T>(arr: T[], rng: Rng): T[] {
 }
 
 export function rackValue(rack: string[]): number {
-  return rack.reduce((sum, t) => sum + TILE_POINTS[t], 0);
+  return rack.reduce((sum, t) => sum + (isChanged(t) ? 0 : TILE_POINTS[t]), 0);
 }
 
 // ------------------------------------------------------- placement & scoring
@@ -318,6 +322,16 @@ function takeFromRack(rack: string[], needed: string[]): string[] {
   return left;
 }
 
+/** Which rack tile is being placed. A changed tile can only be played as the letter it became. */
+export function rackTile(t: PlacedTile): string {
+  const l = String(t.l ?? "").toUpperCase();
+  if (typeof t.t === "string" && isChanged(t.t)) {
+    if (tileLetter(t.t) !== l) throw new MoveError("You don't have those tiles.");
+    return t.t;
+  }
+  return t.b ? BLANK : l;
+}
+
 function advance(g: GameState) {
   g.turn = nextSeat(g, g.turn);
   if (g.wild) { g.wild.used = false; g.wild.encore = false; }
@@ -368,10 +382,11 @@ export interface PlayOptions {
 /** Applies a play. Throws MoveError on illegal moves or invalid words. */
 export function applyPlay(g: GameState, seat: number, tiles: PlacedTile[], opts: PlayOptions): Move {
   assertTurn(g, seat);
-  const norm = tiles.map((t) => ({
-    r: t.r, c: t.c, l: String(t.l ?? "").toUpperCase(), ...(t.b ? { b: true } : {}),
+  const played = tiles.map(rackTile);
+  const norm = tiles.map((t, i) => ({
+    r: t.r, c: t.c, l: String(t.l ?? "").toUpperCase(), ...(t.b || isChanged(played[i]) ? { b: true } : {}),
   }));
-  const rackAfter = takeFromRack(g.racks[seat], norm.map((t) => (t.b ? BLANK : t.l)));
+  const rackAfter = takeFromRack(g.racks[seat], played);
   const rules = rulesOf(g);
   const result = evaluatePlacement(g.board, norm, rules);
   const bad = result.words.filter((w) => !opts.isWord(w.word)).map((w) => w.word);
@@ -381,7 +396,9 @@ export function applyPlay(g: GameState, seat: number, tiles: PlacedTile[], opts:
     );
   }
 
-  for (const t of norm) g.board[t.r][t.c] = t.b ? { l: t.l, b: true } : { l: t.l };
+  norm.forEach((t, i) => {
+    g.board[t.r][t.c] = t.b ? { l: t.l, b: true, ...(isChanged(played[i]) ? { o: originalTile(played[i]) } : {}) } : { l: t.l };
+  });
   const drawn = g.bag.splice(0, rules.rackSize - rackAfter.length);
   g.racks[seat] = [...rackAfter, ...drawn];
   g.scores[seat] += result.score;
@@ -416,19 +433,6 @@ export function applyPlay(g: GameState, seat: number, tiles: PlacedTile[], opts:
 }
 
 // ------------------------------------------------------------- Mega Wild cards
-
-/** The words (2+ letters) running through a square, across and down. */
-export function wordsThrough(board: Board, r: number, c: number): string[] {
-  const out: string[] = [];
-  for (const [dr, dc] of [[0, 1], [1, 0]]) {
-    let a = r, b = c;
-    while (board[a - dr]?.[b - dc]) { a -= dr; b -= dc; }
-    let w = "";
-    while (board[a]?.[b]) { w += board[a][b]!.l; a += dr; b += dc; }
-    if (w.length > 1) out.push(w);
-  }
-  return out;
-}
 
 /** The squares a Bomb or Earthquake would hit. */
 export function cardArea(size: number, card: WildCard, r: number, c: number): { r: number; c: number }[] {
@@ -475,7 +479,7 @@ export function applyCard(g: GameState, seat: number, p: CardPlay, opts: PlayOpt
       if (!hit.length) throw new MoveError("There are no tiles there to clear.");
       for (const s of hit) {
         const cell = g.board[s.r][s.c]!;
-        g.bag.push(cell.b ? BLANK : cell.l);
+        g.bag.push(cell.o ?? (cell.b ? BLANK : cell.l));
         s.l = cell.l;
         g.board[s.r][s.c] = null;
       }
@@ -485,21 +489,14 @@ export function applyCard(g: GameState, seat: number, p: CardPlay, opts: PlayOpt
       break;
     }
     case "alchemist": {
-      const { r, c } = square();
-      const cell = g.board[r][c];
-      const letter = String(p.letter ?? "").toUpperCase();
-      if (!cell) throw new MoveError("Choose a tile on the board.");
+      if (p.r !== undefined) throw new MoveError("Alchemist now changes one of your own tiles. Close the app and open it again to use it.");
+      const tile = String(p.tile ?? ""), letter = String(p.letter ?? "").toUpperCase();
+      const i = g.racks[seat].indexOf(tile);
+      if (i < 0) throw new MoveError("Choose one of your tiles.");
+      if (tile === BLANK) throw new MoveError("A blank can already be any letter. Choose another tile.");
       if (!/^[A-Z]$/.test(letter)) throw new MoveError("Choose a new letter.");
-      if (letter === cell.l) throw new MoveError("Choose a different letter.");
-      g.board[r][c] = { ...cell, l: letter };
-      const bad = wordsThrough(g.board, r, c).filter((x) => !opts.isWord(x));
-      if (bad.length) {
-        g.board[r][c] = cell;
-        throw new MoveError(`${bad.length > 1 ? "Not valid words" : "Not a valid word"}: ${bad.join(", ")}`);
-      }
-      move.hit = [{ r, c }];
-      move.from = cell.l;
-      move.to = letter;
+      if (letter === tileLetter(tile)) throw new MoveError("Choose a different letter.");
+      g.racks[seat][i] = changeTile(tile, letter); // the move doesn't say which: racks are private
       break;
     }
     case "thief": {
@@ -522,9 +519,9 @@ export function applyCard(g: GameState, seat: number, p: CardPlay, opts: PlayOpt
       }
       // Everything is drawn before anything is handed over, so you can't get your own tiles back.
       const got = given.map(() => from.splice(opts.rng(from.length), 1)[0]);
-      from.push(...given);
+      from.push(...given.map(originalTile));
       if (from === g.bag) shuffle(g.bag, opts.rng);
-      g.racks[seat] = [...kept, ...got];
+      g.racks[seat] = [...kept, ...got.map(originalTile)];
       move.count = given.length;
       break;
     }
@@ -543,7 +540,7 @@ export function describeCard(m: Move, nameOf: (seat: number) => string): string 
   switch (m.card) {
     case "bomb":
     case "quake": return `${used} and wiped out ${m.count} tile${m.count === 1 ? "" : "s"}`;
-    case "alchemist": return `${used} and turned ${m.from} into ${m.to}`;
+    case "alchemist": return m.from ? `${used} and turned ${m.from} into ${m.to}` : `${used} and changed a tile on the rack`;
     case "thief": return `${used} and swapped ${(m.count ?? 1) === 1 ? "a tile" : `${m.count} tiles`} with ${m.victim === undefined ? "the bag" : nameOf(m.victim)}`;
     default: return `${used} for an extra turn`;
   }
@@ -566,7 +563,7 @@ export function applyExchange(g: GameState, seat: number, letters: string[], rng
   const norm = letters.map((l) => (l === BLANK ? BLANK : String(l).toUpperCase()));
   const kept = takeFromRack(g.racks[seat], norm);
   const drawn = g.bag.splice(0, norm.length);
-  g.bag.push(...norm);
+  g.bag.push(...norm.map(originalTile));
   shuffle(g.bag, rng);
   g.racks[seat] = [...kept, ...drawn];
   const move: Move = { seat, kind: "exchange", score: 0, at: now, count: norm.length };
@@ -644,7 +641,7 @@ export function viewFor(g: GameState, playerId: string, id: string, version: num
     })),
     mySeat: mySeat >= 0 ? mySeat : null,
     myRack: mySeat >= 0 ? g.racks[mySeat] : [],
-    board: g.board,
+    board: g.wild ? g.board.map((row) => row.map((x) => (x?.o ? { l: x.l, b: x.b } : x))) : g.board,
     bagCount: g.bag.length,
     turn: g.turn,
     nextTurn: nextSeat(g, g.turn),

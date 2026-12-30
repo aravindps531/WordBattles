@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { BLANK, rulesFor, TILE_POINTS, WILD_INFO, type WildCard } from "../shared/constants";
+import { BLANK, isChanged, isWorthless, rulesFor, tileLetter, TILE_POINTS, WILD_INFO, type WildCard } from "../shared/constants";
 import type { Dictionary } from "../shared/dictionary";
 import { describeCard, describeFound, evaluatePlacement, MoveError, type CardPlay, type GameView, type Move, type PlacedTile } from "../shared/engine";
 import { Api, ApiError, type LiveTry } from "./api";
 import { ChatPanel, useChat } from "./Chat";
 import { HowToButton, HowToPanel, useHowTo, WordsHowTo } from "./HowTo";
-import { CardCount, gained, recentHits, Reveal, thiefGot, useReveal, useWild, useWildGuide, WildGuide } from "./Wild";
+import { CardCount, gained, recentHits, Reveal, rackNews, useReveal, useWild, useWildGuide, WildGuide } from "./Wild";
 import { loadDictionary } from "./words";
 
-interface RackItem { id: number; t: string }               // t is a letter or "?" for a blank
+interface RackItem { id: number; t: string }               // a letter, "?" for a blank, or two letters for a changed tile
 interface Pending { r: number; c: number; l: string; item: RackItem }
 interface Cursor { r: number; c: number; down: boolean }
 
@@ -151,7 +151,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
   }, [api, gameId]);
   useEffect(() => {
     if (!liveOn || mySeat === null) return;
-    const tiles = pending.map((p) => ({ r: p.r, c: p.c, l: p.l, ...(p.item.t === BLANK ? { b: true } : {}) }));
+    const tiles = pending.map((p) => ({ r: p.r, c: p.c, l: p.l, ...(isWorthless(p.item.t) ? { b: true } : {}), ...(isChanged(p.item.t) ? { t: p.item.t } : {}) }));
     const t = setTimeout(() => sendTry(tiles), TRY_SEND_DELAY_MS);
     return () => clearTimeout(t);
   }, [pending, liveOn, mySeat, sendTry]);
@@ -201,7 +201,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
     try {
       const v = await api.move(view.id, view.version, "card", { play });
       applyView(v);
-      setMessage({ kind: "info", text: `${WILD_INFO[play.card].name} used.${thiefGot(play, view.myRack, v.myRack)} Now play your word.` });
+      setMessage({ kind: "info", text: `${WILD_INFO[play.card].name} used.${rackNews(play, view.myRack, v.myRack)} Now play your word.` });
     } catch (e) {
       const err = e as ApiError;
       setMessage({ kind: "error", text: err.message });
@@ -213,7 +213,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
   const wild = useWild({
     wild: mySeat === null ? undefined : view?.wild, board: view?.board ?? [], rack: view?.myRack ?? [], bagCount: view?.bagCount ?? 0,
     rivals: (view?.seats ?? []).map((s, i) => ({ seat: i, name: s.name, tiles: s.tiles, ok: i !== mySeat && !s.resigned && s.tiles > 0 })).filter((s) => s.ok),
-    myTurn: myTurn && !busy, version: view?.version ?? 0, isWord: dict ? (w) => dict.has(w) : null,
+    myTurn: myTurn && !busy, version: view?.version ?? 0,
     onStart: () => { setPending([]); setSelected(null); setCursor(null); setSwapMode(false); setMessage(null); },
     onUse: useCard,
   });
@@ -232,7 +232,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
   // Live preview: placement rules, score, and word validity.
   const preview = useMemo(() => {
     if (!view || pending.length === 0) return null;
-    const tiles: PlacedTile[] = pending.map((p) => ({ r: p.r, c: p.c, l: p.l, b: p.item.t === BLANK }));
+    const tiles: PlacedTile[] = pending.map((p) => ({ r: p.r, c: p.c, l: p.l, b: isWorthless(p.item.t), ...(isChanged(p.item.t) ? { t: p.item.t } : {}) }));
     try {
       const res = evaluatePlacement(view.board, tiles, rules);
       const invalid = dict ? [...new Set(res.words.filter((w) => !dict.has(w.word)).map((w) => w.word))] : [];
@@ -256,7 +256,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
 
   const place = (r: number, c: number, item: RackItem, letter?: string) => {
     if (item.t === BLANK && !letter) { setBlankAt({ r, c, item }); return false; }
-    setPending((ps) => [...ps, { r, c, l: letter ?? item.t, item }]);
+    setPending((ps) => [...ps, { r, c, l: letter ?? tileLetter(item.t), item }]);
     setSelected(null);
     setMessage(null);
     return true;
@@ -349,7 +349,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
       if (!view || blankAt || wild.aiming || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toUpperCase();
       if (/^[A-Z]$/.test(k) && cursor && isFree(cursor.r, cursor.c)) {
-        const item = onRack.find((i) => i.t === k) ?? onRack.find((i) => i.t === BLANK);
+        const item = onRack.find((i) => i.t === k) ?? onRack.find((i) => tileLetter(i.t) === k) ?? onRack.find((i) => i.t === BLANK);
         if (!item) return;
         e.preventDefault();
         place(cursor.r, cursor.c, item, item.t === BLANK ? k : undefined);
@@ -460,7 +460,7 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
                   {cell ? (
                     <Tile letter={cell.l} blank={!!cell.b} />
                   ) : p ? (
-                    <Tile letter={p.l} blank={p.item.t === BLANK} pending />
+                    <Tile letter={p.l} blank={isWorthless(p.item.t)} pending />
                   ) : ghost ? (
                     <span class={`ghost ghost-${ghost.color}`} title={`${ghost.name} is trying ${ghost.l}${ghost.more ? ` (+${ghost.more} more)` : ""}`}>
                       <Tile letter={ghost.l} blank={!!ghost.b} />
@@ -493,9 +493,9 @@ export function GamePage({ api, token, gameId }: { api: Api; token: string; game
                       class={`rack-slot ${used ? "used" : ""} ${selected === item.id ? "selected" : ""} ${swapSel.has(item.id) ? "swap-sel" : ""}`}
                       disabled={used}
                       onClick={() => onRackTile(item)}
-                      aria-label={item.t === BLANK ? "Blank tile" : `Tile ${item.t}`}
+                      aria-label={item.t === BLANK ? "Blank tile" : `Tile ${tileLetter(item.t)}${isChanged(item.t) ? ", worth 0" : ""}`}
                     >
-                      {!used && <Tile letter={item.t === BLANK ? "" : item.t} blank={item.t === BLANK} />}
+                      {!used && <Tile letter={item.t === BLANK ? "" : tileLetter(item.t)} blank={isWorthless(item.t)} />}
                     </button>
                   );
                 })}

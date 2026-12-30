@@ -114,6 +114,18 @@ function mirror(size: number, octant: [number, number, AnyPremium][]): AnyPremiu
 
 // ------------------------------------------------------------------ Mega Wild cards
 
+/*
+ * A tile changed by the Alchemist is kept on the rack as two letters: what it was, then what it is now ("QS").
+ * It's worth 0, and turns back into the original when it goes into the bag or to another player.
+ */
+export const changeTile = (t: string, letter: string) => t[0] + letter;
+export const isChanged = (t: string) => t.length === 2;
+/** The letter a rack tile shows ("?" for a blank). */
+export const tileLetter = (t: string) => (isChanged(t) ? t[1] : t);
+export const originalTile = (t: string) => t[0];
+/** Blanks and changed tiles score nothing. */
+export const isWorthless = (t: string) => t === BLANK || isChanged(t);
+
 export type WildCard = "bomb" | "quake" | "thief" | "alchemist" | "encore";
 
 /** One card per mystery square. Only three clear tiles, so a game can't be reset forever. */
@@ -131,7 +143,7 @@ export const WILD_INFO: Record<WildCard, { name: string; text: string }> = {
   bomb: { name: "Bomb", text: "Wipe out a 3×3 area. The tiles go back in the bag." },
   quake: { name: "Earthquake", text: "Choose any square: every tile in its row and its column is cleared. The tiles go back in the bag." },
   thief: { name: "Thief", text: "Swap up to 3 of your tiles for random ones from the bag. If the bag is empty, you swap with an opponent." },
-  alchemist: { name: "Alchemist", text: "Change one letter on the board. The words it's in must still be valid." },
+  alchemist: { name: "Alchemist", text: "Turn one of your own tiles into any letter you like. It's worth 0 points, like a blank." },
   encore: { name: "Encore", text: "Play a word, then take another turn straight away." },
 };
 

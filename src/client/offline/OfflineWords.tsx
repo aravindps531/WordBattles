@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { BLANK, rulesFor, WILD_INFO, type Variant } from "../../shared/constants";
+import { BLANK, isChanged, isWorthless, rulesFor, tileLetter, WILD_INFO, type Variant } from "../../shared/constants";
 import type { Dictionary } from "../../shared/dictionary";
 import { describeFound, evaluatePlacement, MoveError, nextSeat, viewFor, type PlacedTile } from "../../shared/engine";
 import { BagCount, moveText, PreviewLine, Tile, TilesLeft } from "../Game";
 import { HowToButton, HowToPanel, useHowTo, WordsHowTo } from "../HowTo";
-import { CardCount, gained, recentHits, Reveal, thiefGot, useReveal, useWild, useWildGuide, WildGuide } from "../Wild";
+import { CardCount, gained, recentHits, Reveal, rackNews, useReveal, useWild, useWildGuide, WildGuide } from "../Wild";
 import { loadDictionary } from "../words";
 import { when } from "./localStore";
 import {
@@ -195,7 +195,7 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
 
   const preview = useMemo(() => {
     if (pending.length === 0) return null;
-    const tiles: PlacedTile[] = pending.map((p) => ({ r: p.r, c: p.c, l: p.l, b: p.item.t === BLANK }));
+    const tiles: PlacedTile[] = pending.map((p) => ({ r: p.r, c: p.c, l: p.l, b: isWorthless(p.item.t), ...(isChanged(p.item.t) ? { t: p.item.t } : {}) }));
     try {
       const res = evaluatePlacement(s.board, tiles, rules);
       const invalid = dict ? [...new Set(res.words.filter((w) => !dict.has(w.word)).map((w) => w.word))] : [];
@@ -217,7 +217,7 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
   };
   const place = (r: number, c: number, item: RackItem, letter?: string) => {
     if (item.t === BLANK && !letter) { setBlankAt({ r, c, item }); return false; }
-    setPending((ps) => [...ps, { r, c, l: letter ?? item.t, item }]);
+    setPending((ps) => [...ps, { r, c, l: letter ?? tileLetter(item.t), item }]);
     setSelected(null);
     setMessage(null);
     return true;
@@ -226,16 +226,15 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
   const wild = useWild({
     wild: showRack ? view.wild : undefined, board: s.board, rack: s.racks[seat], bagCount: s.bag.length,
     rivals: s.names.map((name, i) => ({ seat: i, name, tiles: s.racks[i].length })).filter((x) => x.seat !== seat && !s.resigned[x.seat] && s.racks[x.seat].length > 0),
-    myTurn: active, version, isWord: dict ? (w) => dict.has(w) : null,
+    myTurn: active, version,
     onStart: () => { recall(); setSwapMode(false); setMessage(null); },
     onUse: (play) => {
-      if (!dict && play.card === "alchemist") { setMessage({ kind: "error", text: "The word list isn't ready yet. Try again in a moment." }); return; }
       const before = [...s.racks[seat]];
       try {
         useCard(game, play, (w) => !!dict?.has(w));
         wordsStore.save(game); // same player's turn, so their tiles stay in view
         setVersion((v) => v + 1);
-        setMessage({ kind: "info", text: `${WILD_INFO[play.card].name} used.${thiefGot(play, before, game.state.racks[seat])} Now play your word.` });
+        setMessage({ kind: "info", text: `${WILD_INFO[play.card].name} used.${rackNews(play, before, game.state.racks[seat])} Now play your word.` });
       } catch (e) { setMessage({ kind: "error", text: (e as Error).message }); }
     },
   });
@@ -294,7 +293,7 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
       if (!showRack || blankAt || wild.aiming || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toUpperCase();
       if (/^[A-Z]$/.test(k) && cursor && isFree(cursor.r, cursor.c)) {
-        const item = onRack.find((i) => i.t === k) ?? onRack.find((i) => i.t === BLANK);
+        const item = onRack.find((i) => i.t === k) ?? onRack.find((i) => tileLetter(i.t) === k) ?? onRack.find((i) => i.t === BLANK);
         if (!item) return;
         e.preventDefault();
         place(cursor.r, cursor.c, item, item.t === BLANK ? k : undefined);
@@ -380,7 +379,7 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
             return (
               <button key={key} class={cls} onClick={() => onCell(r, c)} aria-label={`Row ${r + 1} column ${c + 1}`}>
                 {cell ? <Tile letter={cell.l} blank={!!cell.b} />
-                  : p ? <Tile letter={p.l} blank={p.item.t === BLANK} pending />
+                  : p ? <Tile letter={p.l} blank={isWorthless(p.item.t)} pending />
                   : isCursor ? <span class="arrow">{cursor!.down ? "▼" : "▶"}</span>
                   : mystery.has(key) ? <span class="prem-label">?</span>
                   : prem ? <span class="prem-label">{r === rules.center && c === rules.center ? "★" : PREMIUM_LABEL[prem]}</span>
@@ -413,8 +412,8 @@ function WordsTable({ id, onExit, onNew }: { id: string; onExit: () => void; onN
                 const used = pending.some((p) => p.item.id === item.id);
                 return (
                   <button key={item.id} class={`rack-slot ${used ? "used" : ""} ${selected === item.id ? "selected" : ""} ${swapSel.has(item.id) ? "swap-sel" : ""}`}
-                    disabled={used} onClick={() => onRackTile(item)} aria-label={item.t === BLANK ? "Blank tile" : `Tile ${item.t}`}>
-                    {!used && <Tile letter={item.t === BLANK ? "" : item.t} blank={item.t === BLANK} />}
+                    disabled={used} onClick={() => onRackTile(item)} aria-label={item.t === BLANK ? "Blank tile" : `Tile ${tileLetter(item.t)}${isChanged(item.t) ? ", worth 0" : ""}`}>
+                    {!used && <Tile letter={item.t === BLANK ? "" : tileLetter(item.t)} blank={isWorthless(item.t)} />}
                   </button>
                 );
               })}

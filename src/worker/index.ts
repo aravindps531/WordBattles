@@ -12,6 +12,7 @@ import {
 import * as Go from "../shared/go";
 import * as Poker from "../shared/poker";
 import * as Sea from "../shared/seabattle";
+import { isChanged, isWorthless, tileLetter } from "../shared/constants";
 import * as Gin from "../shared/gin";
 import * as Rummy from "../shared/rummy";
 import { sendPush, type VapidKeys } from "./webpush";
@@ -985,7 +986,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   if (m && method === "POST") {
     const input = await body<{
       version?: number; action?: string;
-      tiles?: { r: number; c: number; l: string; b?: boolean }[]; letters?: string[]; play?: CardPlay;
+      tiles?: { r: number; c: number; l: string; b?: boolean; t?: string }[]; letters?: string[]; play?: CardPlay;
     }>(req);
     const row = await loadGame(env, m[1]);
     const g = JSON.parse(row.state) as GameState;
@@ -1171,7 +1172,7 @@ async function handleDrafts(req: Request, env: Env, me: Player, gameId: string, 
   }
   // POST /draft: save (or clear) my own try. Only players in this word game, and only tiles from my rack.
   if (isSave && req.method === "POST") {
-    const { tiles } = await body<{ tiles?: { r: number; c: number; l: string; b?: boolean }[] }>(req);
+    const { tiles } = await body<{ tiles?: { r: number; c: number; l: string; b?: boolean; t?: string }[] }>(req);
     const list = Array.isArray(tiles) ? tiles : [];
     if (list.length === 0) {
       await env.DB.prepare("DELETE FROM drafts WHERE game_id = ? AND player_id = ?").bind(gameId, me.id).run();
@@ -1190,10 +1191,11 @@ async function handleDrafts(req: Request, env: Env, me: Player, gameId: string, 
       const r = Number(t.r), c = Number(t.c), l = String(t.l ?? "").toUpperCase();
       if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || c < 0 || r >= size || c >= size) continue;
       if (!/^[A-Z]$/.test(l) || g.board[r][c]) continue;
-      const i = rack.indexOf(t.b ? "?" : l);
+      const own = typeof t.t === "string" && isChanged(t.t) && tileLetter(t.t) === l ? t.t : t.b ? "?" : l;
+      const i = rack.indexOf(own);
       if (i < 0) continue; // only letters actually on my rack
       rack.splice(i, 1);
-      clean.push(t.b ? { r, c, l, b: true } : { r, c, l });
+      clean.push(isWorthless(own) ? { r, c, l, b: true } : { r, c, l });
     }
     await env.DB.prepare(
       `INSERT INTO drafts (game_id, player_id, tiles, updated_at) VALUES (?, ?, ?, ?)

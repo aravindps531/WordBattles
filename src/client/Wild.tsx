@@ -1,7 +1,7 @@
 /** Mega Wild: the card guide, the cards in hand, aiming them, and the full-screen reveal when a rival plays one. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "preact/hooks";
-import { BLANK, THIEF_LIMIT, WILD_HAND_LIMIT, WILD_INFO, type WildCard } from "../shared/constants";
-import { cardArea, wordsThrough, type Board, type CardPlay, type Move, type WildView } from "../shared/engine";
+import { BLANK, isChanged, originalTile, THIEF_LIMIT, tileLetter, WILD_HAND_LIMIT, WILD_INFO, type WildCard } from "../shared/constants";
+import { cardArea, type Board, type CardPlay, type Move, type WildView } from "../shared/engine";
 
 const CARDS: WildCard[] = ["bomb", "quake", "thief", "alchemist", "encore"];
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
@@ -60,7 +60,7 @@ const HOW: Record<WildCard, string> = {
   bomb: "You'll choose where: tap the middle square of the area on the board. You see how many tiles it hits before you set it off.",
   quake: "You'll tap a square, and the row and column that cross there light up. It can be an empty square. You see how many tiles go before you confirm.",
   thief: "You'll choose 1, 2 or 3 of your tiles to give away, and get the same number back. It's a good way to get rid of awkward letters.",
-  alchemist: "You'll tap a letter on the board, then pick the new one. You're told if the change isn't allowed before you confirm.",
+  alchemist: "You'll choose a tile, then its new letter. It stays on your rack until you play it, even on a later turn. If it goes back in the bag or to another player, it turns back into the original.",
   encore: "Nobody else plays in between your two turns. If you pass or swap instead of playing a word, the card is wasted.",
 };
 
@@ -100,7 +100,6 @@ export interface UseWildOpts {
   rivals: { seat: number; name: string; tiles: number }[]; // still in the game and holding tiles
   myTurn: boolean;
   version: number;
-  isWord: ((w: string) => boolean) | null;
   onStart: () => void;                      // take back any tiles being tried
   onUse: (p: CardPlay) => void;
 }
@@ -113,15 +112,14 @@ export function useWild(o: UseWildOpts) {
 
   const area = useMemo(() => {
     if (!aim || aim.r === undefined || aim.c === undefined) return new Set<string>();
-    const cells = aim.card === "alchemist" ? [{ r: aim.r, c: aim.c }] : cardArea(o.board.length, aim.card, aim.r, aim.c);
+    const cells = cardArea(o.board.length, aim.card, aim.r, aim.c);
     return new Set(cells.map((s) => `${s.r},${s.c}`));
   }, [aim, o.board]);
 
   /** Returns true when the tap was used for aiming a card. */
   const onCell = (r: number, c: number): boolean => {
     if (!aim) return false;
-    if (aim.card === "alchemist") { if (o.board[r][c]) setAim({ ...aim, r, c, letter: undefined }); }
-    else if (aim.card === "bomb" || aim.card === "quake") setAim({ ...aim, r, c });
+    if (aim.card === "bomb" || aim.card === "quake") setAim({ ...aim, r, c });
     return true;
   };
 
@@ -145,17 +143,11 @@ export function useWild(o: UseWildOpts) {
         : hits ? `This clears ${hits} tile${hits === 1 ? "" : "s"}. Tap another square to move it.` : "No tiles in that row or column. Tap another square.";
       ready = hits > 0; action = "Start the earthquake";
     } else if (aim.card === "alchemist") {
-      const cell = aim.r !== undefined ? o.board[aim.r][aim.c!] : null;
-      if (!cell) hint = "Tap the letter on the board you want to change.";
-      else if (!aim.letter) hint = `Change ${cell.l} into which letter?`;
-      else {
-        const next = o.board.map((row, r) => (r === aim.r ? row.map((x, c) => (c === aim.c ? { ...cell, l: aim.letter! } : x)) : row));
-        const words = wordsThrough(next, aim.r!, aim.c!);
-        const invalid = o.isWord ? words.filter((x) => !o.isWord!(x)) : [];
-        bad = invalid.length > 0;
-        hint = bad ? `Not in the dictionary: ${invalid.join(", ")}` : `${cell.l} becomes ${aim.letter}${words.length ? `, making ${words.join(" and ")}` : ""}.`;
-        ready = !bad; action = "Change it";
-      }
+      const t = o.rack[give[0]];
+      hint = !t ? "Which of your tiles do you want to change?"
+        : !aim.letter ? `Turn ${tileLetter(t)} into which letter?`
+        : `Your ${tileLetter(t)} becomes ${aim.letter}. It will be worth 0 points.`;
+      ready = !!t && !!aim.letter; action = "Change it";
     } else {
       const needVictim = o.bagCount === 0 && o.rivals.length > 1;
       const who = o.rivals.find((x) => x.seat === (aim.victim ?? (needVictim ? -1 : o.rivals[0]?.seat)));
@@ -163,7 +155,7 @@ export function useWild(o: UseWildOpts) {
       const n = give.length, most = Math.min(THIEF_LIMIT, there);
       hint = !n ? (most === 1 ? "Which of your tiles do you want to give away?" : `Which of your tiles do you want to give away? Choose up to ${most}.`)
         : needVictim && aim.victim === undefined ? "The bag is empty. Who do you want to swap with?"
-        : `You give away ${give.map((i) => (o.rack[i] === BLANK ? "a blank" : o.rack[i])).join(", ")} and get ${n === 1 ? "a random tile" : `${n} random tiles`} from ${o.bagCount ? "the bag" : who?.name ?? "an opponent"}.${n < most ? " You can choose more." : ""}`;
+        : `You give away ${give.map((i) => (o.rack[i] === BLANK ? "a blank" : isChanged(o.rack[i]) ? `${tileLetter(o.rack[i])} (really ${originalTile(o.rack[i])})` : o.rack[i])).join(", ")} and get ${n === 1 ? "a random tile" : `${n} random tiles`} from ${o.bagCount ? "the bag" : who?.name ?? "an opponent"}.${n < most ? " You can choose more." : ""}`;
       ready = n > 0 && n <= most && (!needVictim || !!who);
       if (n > most && who) { bad = true; hint = `${who.name} only has ${there} tile${there === 1 ? "" : "s"}. Choose fewer, or swap with someone else.`; }
       action = n > 1 ? `Swap ${n} tiles` : "Swap it";
@@ -173,10 +165,18 @@ export function useWild(o: UseWildOpts) {
       <div class={`wild-aim ${aim.card}`} role="group" aria-label={`Using ${WILD_INFO[aim.card].name}`}>
         <p class="wild-aim-head"><span class={`wild-badge ${aim.card}`}><CardArt card={aim.card} /></span><b>{WILD_INFO[aim.card].name}</b></p>
         <p class={`hint ${bad ? "bad" : ""}`} aria-live="polite">{hint}</p>
-        {aim.card === "alchemist" && aim.r !== undefined && (
+        {aim.card === "alchemist" && (
+          <div class="pick">
+            {o.rack.map((t, i) => (
+              <button key={i} class={`btn letter ${give[0] === i ? "on" : ""}`} aria-pressed={give[0] === i} disabled={t === BLANK}
+                onClick={() => setAim({ ...aim, give: [i], letter: undefined })}>{t === BLANK ? "Blank" : tileLetter(t)}</button>
+            ))}
+          </div>
+        )}
+        {aim.card === "alchemist" && give.length > 0 && (
           <div class="letter-grid small">
             {LETTERS.map((l) => (
-              <button key={l} class={`btn letter ${aim.letter === l ? "on" : ""}`} disabled={l === o.board[aim.r!][aim.c!]?.l} onClick={() => setAim({ ...aim, letter: l })}>{l}</button>
+              <button key={l} class={`btn letter ${aim.letter === l ? "on" : ""}`} disabled={l === tileLetter(o.rack[give[0]])} onClick={() => setAim({ ...aim, letter: l })}>{l}</button>
             ))}
           </div>
         )}
@@ -184,7 +184,7 @@ export function useWild(o: UseWildOpts) {
           <div class="pick">
             {o.rack.map((t, i) => (
               <button key={i} class={`btn letter ${give.includes(i) ? "on" : ""}`} aria-pressed={give.includes(i)} disabled={full && !give.includes(i)}
-                onClick={() => setAim({ ...aim, give: give.includes(i) ? give.filter((x) => x !== i) : [...give, i] })}>{t === BLANK ? "Blank" : t}</button>
+                onClick={() => setAim({ ...aim, give: give.includes(i) ? give.filter((x) => x !== i) : [...give, i] })}>{t === BLANK ? "Blank" : tileLetter(t)}</button>
             ))}
           </div>
         )}
@@ -199,7 +199,8 @@ export function useWild(o: UseWildOpts) {
           <button class="btn" onClick={() => setAim(null)}>Cancel</button>
           <button class="btn primary" disabled={!ready} onClick={() => {
             const { give: _, ...play } = aim;
-            o.onUse(aim.card === "thief" ? { card: "thief", tiles: give.map((i) => o.rack[i]), victim: aim.victim } : play);
+            o.onUse(aim.card === "thief" ? { card: "thief", tiles: give.map((i) => o.rack[i]), victim: aim.victim }
+              : aim.card === "alchemist" ? { card: "alchemist", tile: o.rack[give[0]], letter: aim.letter } : play);
           }}>{action}</button>
         </div>
       </div>
@@ -257,8 +258,9 @@ export function gained(before: string[], after: string[]): string[] {
   return after.filter((x) => { const i = left.indexOf(x); if (i < 0) return true; left.splice(i, 1); return false; });
 }
 
-/** What a Thief brought back, in words: " You got A, a blank and T." */
-export function thiefGot(play: CardPlay, before: string[], after: string[]): string {
+/** What a card did to your own rack, in words: " You got A, a blank and T." */
+export function rackNews(play: CardPlay, before: string[], after: string[]): string {
+  if (play.card === "alchemist") return ` Your ${tileLetter(play.tile!)} is now ${play.letter}, worth 0.`;
   if (play.card !== "thief") return "";
   const got = gained(gained(play.tiles ?? [], before), after).map((t) => (t === BLANK ? "a blank" : t));
   return ` You got ${got.length > 1 ? `${got.slice(0, -1).join(", ")} and ${got[got.length - 1]}` : got[0]}.`;
@@ -300,7 +302,7 @@ export function Reveal({ move, seat, nameOf, onClose }: { move: Move; seat: numb
   const what =
     card === "bomb" ? `${who} set off a Bomb. ${n} tile${n === 1 ? " was" : "s were"} wiped off the board and went back in the bag.`
     : card === "quake" ? `${who} started an Earthquake. A whole row and column were shaken off the board: ${n} tile${n === 1 ? "" : "s"} went back in the bag.`
-    : card === "alchemist" ? `${who} used the Alchemist to turn ${move.from} into ${move.to} on the board.`
+    : card === "alchemist" ? (move.from ? `${who} used the Alchemist to turn ${move.from} into ${move.to} on the board.` : `${who} turned one of their own tiles into the letter they wanted.`)
     : card === "encore" ? `${who} played an Encore: they play a word, then go again before anyone else.`
     : robbed ? `${who} took ${n > 1 ? `${n} of your tiles at random and left you ${n}` : "one of your tiles at random and left you one"} of theirs. Check your rack.`
     : move.victim !== undefined ? `The bag is empty, so ${who} swapped ${n > 1 ? `${n} tiles` : "a tile"} with ${nameOf(move.victim)}.`
@@ -312,7 +314,7 @@ export function Reveal({ move, seat, nameOf, onClose }: { move: Move; seat: numb
       <div class="reveal-stage" onClick={(e) => e.stopPropagation()}>
         <div class="reveal-fx" aria-hidden="true">
           <i class="ring" /><i class="ring two" />
-          {card === "alchemist"
+          {card === "alchemist" && move.from
             ? <span class="morph"><span class="rtile a">{move.from}</span><span class="rtile b">{move.to}</span></span>
             : <span class="reveal-icon"><CardArt card={card} /></span>}
           {tiles.slice(0, 14).map((l, i, all) => {
